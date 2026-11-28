@@ -35,3 +35,6 @@ roi_packages/
 
 # Pengaturan lokal
 .claude/
+
+# Arsip cadangan data dan program
+*.zip
