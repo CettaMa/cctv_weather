@@ -735,7 +735,11 @@ def buahbatu_page():
         live_url = next(
             (m["proxyStream"] for m in markers_global if m["name"].upper() == BUAHBATU_CAMERA_NAME), ""
         )
-    return render_template("buahbatu.html", live_url=live_url)
+        other_cameras = [
+            {"name": m["name"], "lat": m["lat"], "lng": m["lng"]}
+            for m in markers_global if m["name"].upper() != BUAHBATU_CAMERA_NAME
+        ]
+    return render_template("buahbatu.html", live_url=live_url, other_cameras=other_cameras)
 
 
 @app.route("/")

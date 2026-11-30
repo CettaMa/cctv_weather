@@ -108,6 +108,12 @@ class TestFlaskPlatformAPI(unittest.TestCase):
         for element in (b"bbfRoadMap", b"bbfRainMap", b"bbfTraffic", b"bbfHeatAuto"):
             self.assertIn(element, res.data)
         self.assertIn(b'data-stream="/api/stream/HIKSVISION/Terbuahbatu.m3u8"', res.data)
+        page = res.get_data(as_text=True)
+        cameras = json.loads(re.search(r'id="bbfCameras">(.*?)</script>', page, re.S).group(1))
+        self.assertGreater(len(cameras), 300)
+        for camera in cameras:
+            self.assertEqual(set(camera), {"name", "lat", "lng"})   # tanpa URL stream
+        self.assertNotIn(flask_app.BUAHBATU_CAMERA_NAME, [c["name"].upper() for c in cameras])
         old = self.client.get("/?ramalan=buahbatu")
         self.assertEqual(old.status_code, 302)
         self.assertTrue(old.headers["Location"].endswith("/ramalan/buahbatu"))

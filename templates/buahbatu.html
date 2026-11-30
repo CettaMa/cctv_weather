@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="{{ url_for('static', filename='buahbatu_forecast.css', v='7') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='buahbatu_forecast.css', v='8') }}">
 </head>
 <body>
   <header class="bbf-topbar">
@@ -100,6 +100,7 @@
             <div class="bbf-legend-ticks" id="bbfLegendTicks"></div>
           </div>
           <div class="bbf-hint" data-i18n="roadHint">▼ menjauhi · ▽ mendekati. Seluruh ruas memakai ramalan di titik kamera.</div>
+          <div class="bbf-hint bbf-cam-key" data-i18n="otherCams">CCTV lain. Arahkan kursor atau ketuk titik untuk melihat namanya.</div>
         </div>
         <div class="bbf-grid" id="bbfTrafficCards"></div>
         <div class="bbf-chart"><canvas id="bbfTrafficChart" aria-label="Grafik ramalan arus per arah" data-i18n-aria="trafficChartAria"></canvas></div>
@@ -116,6 +117,7 @@
           <div class="bbf-rain-scale"></div>
           <div class="bbf-legend-ticks" id="bbfRainTicks"></div>
           <div class="bbf-hint" data-i18n="rainHint">Garis putus-putus berarti tidak hujan. Nilainya satu titik, bukan peta sebaran.</div>
+          <div class="bbf-hint bbf-cam-key" data-i18n="otherCams">CCTV lain. Arahkan kursor atau ketuk titik untuk melihat namanya.</div>
         </div>
         <div class="bbf-grid" id="bbfWeatherCards"></div>
         <div class="bbf-chart"><canvas id="bbfRainChart" aria-label="Grafik hujan per 5 menit" data-i18n-aria="rainChartAria"></canvas></div>
@@ -125,15 +127,16 @@
     <p class="bbf-note" id="bbfNote"></p>
   </main>
 
+  <script type="application/json" id="bbfCameras">{{ other_cameras|tojson }}</script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4/dist/maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
   <script src="{{ url_for('static', filename='i18n.js', v='1') }}"></script>
-  <script src="{{ url_for('static', filename='i18n_ramalan.js', v='1') }}"></script>
+  <script src="{{ url_for('static', filename='i18n_ramalan.js', v='2') }}"></script>
   <script>I18n.init();</script>
   <script src="{{ url_for('static', filename='buahbatu_live.js', v='2') }}"></script>
-  <script src="{{ url_for('static', filename='buahbatu_forecast.js', v='6') }}"></script>
+  <script src="{{ url_for('static', filename='buahbatu_forecast.js', v='7') }}"></script>
 </body>
 </html>

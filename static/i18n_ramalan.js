@@ -40,6 +40,7 @@ I18n.add({
   belowRange: [" (di bawah rentang)", "（範囲より下）", " (below range)"],
   aboveRange: [" (di atas rentang)", "（範囲より上）", " (above range)"],
   roadHint: ["▼ menjauhi · ▽ mendekati. Seluruh ruas memakai ramalan di titik kamera.", "▼ 離れる方向 · ▽ 近づく方向。全区間にカメラ地点の予測値を使っています。", "▼ away · ▽ towards. The whole road uses the forecast at the camera."],
+  otherCams: ["CCTV lain. Arahkan kursor atau ketuk titik untuk melihat namanya.", "その他のCCTV。点にカーソルを合わせるかタップすると名称が表示されます。", "Other CCTV cameras. Hover over or tap a dot to see its name."],
   trafficChartAria: ["Grafik ramalan arus per arah", "方向別の交通量予測グラフ", "Chart of forecast flow per direction"],
   rainMapAria: ["Minimap hujan di sekitar kamera", "カメラ周辺の降雨ミニマップ", "Minimap of rain around the camera"],
   rainRadius: ["Hujan (radius 1 km)", "降雨（半径1km）", "Rain (1 km radius)"],

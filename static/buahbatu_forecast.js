@@ -8,6 +8,7 @@
  * - Bebas: masing-masing slider punya horizon sendiri.
  * Dua minimap: kepadatan yang hanya menutupi badan Jalan Buah Batu (geometri OpenStreetMap, warna
  * menurut arus per arah pada rentang yang bisa diatur) dan lingkaran hujan 1 km di sekitar kamera.
+ * Keduanya juga menandai CCTV lain dari katalog (data #bbfCameras di halaman).
  */
 (function () {
   "use strict";
@@ -46,6 +47,7 @@
 
   // ---------------------------------------------------------------- util
   const $ = (sel) => document.querySelector(sel);
+  const otherCameras = JSON.parse($("#bbfCameras").textContent);
   const fmtInt = (v) => (v === null || v === undefined || Number.isNaN(v) ? "-" : Math.round(v).toLocaleString(I18n.locale));
   const fmt1 = (v) => (v === null || v === undefined || Number.isNaN(v) ? "-" : v.toLocaleString(I18n.locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 }));
   const cssVar = (name, fallback) => (getComputedStyle(document.documentElement).getPropertyValue(name) || "").trim() || fallback;
@@ -200,12 +202,36 @@
   function makeMap(id) {
     // roda gulir dimatikan agar halaman tetap bisa digulir; zoom lewat tombol + / -
     const map = L.map(id, { scrollWheelZoom: false, zoomSnap: 0.25 }).setView(cameraPoint(), 16);
+    // pane sendiri: titik CCTV tetap di atas warna jalan, dan kamera TOL 02 di atas titik lain
+    map.createPane("bbfOthers").style.zIndex = 410;
+    map.createPane("bbfCamera").style.zIndex = 420;
+    addOtherCameras(map);
     return { map, tiles: makeTiles(map), layer: L.layerGroup().addTo(map) };
+  }
+
+  // cukup dipasang sekali: posisinya tidak berubah mengikuti slider
+  function addOtherCameras(map) {
+    const renderer = L.svg({ pane: "bbfOthers" });
+    // beberapa kamera tercatat di koordinat yang sama: satu titik, semua namanya
+    const spots = new Map();
+    otherCameras.forEach((c) => {
+      const key = `${c.lat},${c.lng}`;
+      if (!spots.has(key)) spots.set(key, []);
+      spots.get(key).push(c);
+    });
+    spots.forEach((cams) => {
+      const names = document.createElement("span");
+      names.style.whiteSpace = "pre-line";
+      names.textContent = cams.map((c) => c.name).join("\n");
+      L.circleMarker([cams[0].lat, cams[0].lng], {
+        pane: "bbfOthers", renderer, radius: 4.5, weight: 1.5, fillOpacity: 1, className: "bbf-other-cam",
+      }).bindTooltip(names).addTo(map);
+    });
   }
 
   function addCamera(target) {
     L.circleMarker(cameraPoint(), {
-      radius: 5, color: cssVar("--text-strong", "#fff"), weight: 1.5, fillOpacity: 1,
+      pane: "bbfCamera", radius: 6, color: cssVar("--text-strong", "#fff"), weight: 1.5, fillOpacity: 1,
       fillColor: cssVar("--accent", "#38bdf8"),
     }).bindTooltip(t("camera")).addTo(target.layer);
   }
