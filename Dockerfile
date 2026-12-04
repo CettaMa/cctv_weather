@@ -1,32 +1,46 @@
-# Tahap ini hanya sumber pustaka sistem: image penuh sudah memuat libgomp, sehingga build tidak perlu
-# apt-get (server di jaringan yang tidak bisa menjangkau deb.debian.org tetap bisa membangun image)
+# Tahap 1: sumber pustaka sistem (libgomp1 untuk LightGBM tanpa perlu apt-get di jaringan terbatas)
 FROM python:3.11-trixie AS libs
 
-# Image Python slim agar ringan; rilis Debian-nya harus sama dengan tahap libs
+# Tahap 2: builder virtualenv dengan dependensi terpasang & dipangkas
+FROM python:3.11-slim-trixie AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN python -m venv /opt/venv
+
+COPY requirements.txt /tmp/requirements.txt
+# CatBoost dipasang --no-deps (+ six, pandas) agar matplotlib, plotly, graphviz, dan pillow tidak ikut terpasang (~150+ MB)
+RUN grep -vi '^catboost' /tmp/requirements.txt > /tmp/req-core.txt && \
+    /opt/venv/bin/pip install -r /tmp/req-core.txt && \
+    /opt/venv/bin/pip install --no-deps 'catboost>=1.2.0' && \
+    /opt/venv/bin/pip install six pandas && \
+    /opt/venv/bin/pip uninstall -y pip setuptools wheel && \
+    find /opt/venv/lib/python3.11/site-packages -type d \( -name tests -o -name test -o -name __pycache__ \) -prune -exec rm -rf {} + && \
+    find /opt/venv/lib/python3.11/site-packages -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.pxd' -o -name '*.pyi' \) -delete
+
+# Tahap 3: runtime image ramping
 FROM python:3.11-slim-trixie
 
 # TZ: jam "WIB" yang ditampilkan aplikasi berasal dari datetime.now()
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PATH="/opt/venv/bin:$PATH" \
     TZ=Asia/Jakarta
 
 WORKDIR /app
 
-# libgomp1 dibutuhkan LightGBM
+# libgomp1 dibutuhkan LightGBM; /opt/venv berisi seluruh dependensi Python
 COPY --from=libs /usr/lib/x86_64-linux-gnu/libgomp.so.1* /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /opt/venv /opt/venv
 
 # Aplikasi berjalan sebagai user biasa, bukan root
 RUN useradd --system --uid 10001 --no-create-home app
 
-# Dependensi lebih dulu supaya layer-nya tetap ter-cache saat kode berubah
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-
-# Kode milik root (tidak bisa diubah aplikasi); hanya csv/ dan outputs/ yang boleh ditulis
+# Salin direktori yang writable langsung dengan --chown agar tidak menggandakan layer
 COPY . .
-RUN chown -R app:app csv outputs
+COPY --chown=app:app csv csv
+COPY --chown=app:app outputs outputs
 
 USER app
 
