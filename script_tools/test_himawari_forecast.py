@@ -35,6 +35,10 @@ def test_models_load_without_himawari_ai_on_path():
     assert service._get_window_size(gb_model) == 23
     assert service._get_window_size(ann_model) == 10
 
+    for m_name in ("xgboost", "catboost"):
+        m_dict = service._get_horizon_models(m_name)
+        assert set(m_dict.keys()) == {"10", "30", "60"}
+
 
 def test_h5py_reader_matches_xarray():
     """Direct h5py reader must decode tbb_13 identically to xarray on a real .nc file."""
@@ -200,3 +204,44 @@ def test_flask_himawari_and_buahbatu_realtime_endpoints():
     assert bb_72_body["source_tiers"][108] == "forecast_1d"
     assert bb_72_body["source_tiers"][109] == "historical_3d"
     assert bb_72_body["source_tiers"][-1] == "historical_3d"
+
+    # Explicit model_horizon & source_mode checks (XGBoost 30m, CatBoost 60m, Open-Meteo only, Model AI only)
+    xgb_30 = client.get("/api/weather/himawari/forecast?model=xgboost&horizon_hours=6&model_horizon=30&source_mode=model").get_json()
+    assert xgb_30["status"] == "success"
+    assert xgb_30["model"] == "xgboost"
+    assert xgb_30["model_horizon"] == "30"
+    assert xgb_30["horizons_min"][:3] == [0, 30, 60]
+    assert xgb_30["horizons_min"][-1] == 360
+
+    cat_60 = client.get("/api/weather/himawari/forecast?model=catboost&horizon_hours=6&model_horizon=60&source_mode=model").get_json()
+    assert cat_60["status"] == "success"
+    assert cat_60["model"] == "catboost"
+    assert cat_60["model_horizon"] == "60"
+    assert cat_60["horizons_min"] == [0, 60, 120, 180, 240, 300, 360]
+
+    om_only = client.get("/api/weather/himawari/forecast?model=lightgbm&horizon_hours=72&source_mode=open_meteo").get_json()
+    assert om_only["status"] == "success"
+    assert len(om_only["tbb_frames"]) == 73
+    assert all(s in ("open_meteo", "open_meteo_fallback") for s in om_only["frame_sources"][1:])
+
+    # Traffic source modes: historical & forecast
+    bb_hist = client.get("/api/buahbatu/forecast?asal=realtime&horizon_hours=72&traffic_source=historical").get_json()
+    assert bb_hist["traffic_source"] == "historical"
+    assert all(t == "historical_3d" for t in bb_hist["source_tiers"][1:])
+
+    bb_fcst = client.get("/api/buahbatu/forecast?asal=realtime&horizon_hours=72&traffic_source=forecast").get_json()
+    assert bb_fcst["traffic_source"] == "forecast"
+    assert bb_fcst["source_tiers"][-1] == "forecast_1d"
+
+    # 1h (12 steps x 5m) default UI horizon checks
+    bb_1h = client.get("/api/buahbatu/forecast?asal=realtime&horizon_hours=1").get_json()
+    assert bb_1h["horizon_hours"] == 1
+    assert bb_1h["horizons_min"] == [i * 5 for i in range(13)]
+    assert len(bb_1h["pred"]["menjauhi"]["flow"]) == 12
+    assert len(bb_1h["source_tiers"]) == 13
+    assert all(t == "forecast_lgbm" for t in bb_1h["source_tiers"][1:])
+
+    hw_1h = client.get("/api/weather/himawari/forecast?model=lightgbm&horizon_hours=1").get_json()
+    assert hw_1h["status"] == "success"
+    assert hw_1h["horizons_min"][-1] == 60
+    assert hw_1h["horizons_min"] == [0, 10, 20, 30, 40, 50, 60]
