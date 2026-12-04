@@ -27,6 +27,7 @@
       <button type="button" data-lang="ja" lang="ja" aria-pressed="false">日本語</button>
       <button type="button" data-lang="en" lang="en" aria-pressed="false">English</button>
     </div>
+    <a class="bbf-btn bbf-back" href="{{ url_for('ramalan_index') }}" data-i18n="dirAllBtn">Semua CCTV</a>
     <a class="bbf-btn bbf-back" href="{{ url_for('about_page') }}" data-i18n="about">Tentang</a>
     <button type="button" class="bbf-btn" id="bbfTheme" data-i18n="theme">Ganti tema</button>
   </header>
@@ -68,11 +69,11 @@
       </div>
       <div class="bbf-slider">
         <div class="bbf-slider-top"><label class="bbf-slider-name" for="bbfTraffic" data-i18n="traffic">Traffic</label><span class="bbf-slider-val" id="bbfTrafficVal"></span></div>
-        <input id="bbfTraffic" type="range" min="0" max="72" step="1" value="0">
+        <input id="bbfTraffic" type="range" min="0" max="12" step="2" value="0">
       </div>
       <div class="bbf-slider">
         <div class="bbf-slider-top"><label class="bbf-slider-name" for="bbfWeather" data-i18n="weather">Cuaca</label><span class="bbf-slider-val" id="bbfWeatherVal"></span></div>
-        <input id="bbfWeather" type="range" min="0" max="72" step="1" value="0">
+        <input id="bbfWeather" type="range" min="0" max="12" step="2" value="0">
       </div>
     </section>
     </div>
@@ -85,6 +86,14 @@
         </div>
         <div class="bbf-map" id="bbfRoadMap" role="img" aria-label="Minimap kepadatan Jalan Buah Batu" data-i18n-aria="roadMapAria"></div>
         <div class="bbf-heat">
+          <div class="bbf-box-head">
+            <span class="bbf-strong" data-i18n="trafficSourceLabel">Sumber data</span>
+            <div class="bbf-hseg" role="group" aria-label="Sumber data traffic">
+              <button type="button" data-tsrc="hybrid" aria-pressed="true" data-i18n="srcHybrid">Hybrid</button>
+              <button type="button" data-tsrc="forecast" aria-pressed="false" data-i18n="srcForecast">Forecast</button>
+              <button type="button" data-tsrc="historical" aria-pressed="false" data-i18n="srcHistorical">Historis</button>
+            </div>
+          </div>
           <div class="bbf-box-head">
             <span class="bbf-strong" data-i18n="heatRange">Rentang warna jalan (kend/jam)</span>
             <button type="button" class="bbf-btn bbf-toggle" id="bbfHeatAuto" aria-pressed="true" title="Ikuti nilai terkecil dan terbesar ramalan dari waktu acuan" data-i18n-title="heatAutoTitle" data-i18n="heatAuto">Otomatis</button>
@@ -130,14 +139,33 @@
           <div class="bbf-row">
             <label class="bbf-num"><span data-i18n="himawariModelLabel">Model AI</span>
               <select id="bbfHimawariModel">
-                <option value="lightgbm" selected>LightGBM (+10/30/60m)</option>
-                <option value="gradient_boosting">Gradient Boosting (23 lag)</option>
-                <option value="ann">ANN MLP (10 lag)</option>
+                <option value="xgboost" selected>#1 XGBoost (RMSE 3.02 K)</option>
+                <option value="lightgbm">#2 LightGBM (RMSE 3.01 K)</option>
+                <option value="catboost">#3 CatBoost (RMSE 3.04 K)</option>
+                <option value="gradient_boosting">#4 Gradient Boosting</option>
+                <option value="ann">#5 ANN MLP</option>
               </select>
             </label>
             <label class="bbf-num"><span data-i18n="himawariOriginLabel">Waktu Acuan</span>
               <select id="bbfHimawariOrigin"></select>
             </label>
+          </div>
+          <div class="bbf-box-head">
+            <span class="bbf-hint" data-i18n="himawariModelHorizonLabel">Horizon model</span>
+            <div class="bbf-hseg" role="group" aria-label="Horizon model Himawari">
+              <button type="button" data-hmhor="auto" aria-pressed="true">Auto</button>
+              <button type="button" data-hmhor="10" aria-pressed="false">10m</button>
+              <button type="button" data-hmhor="30" aria-pressed="false">30m</button>
+              <button type="button" data-hmhor="60" aria-pressed="false">60m</button>
+            </div>
+          </div>
+          <div class="bbf-box-head">
+            <span class="bbf-hint" data-i18n="himawariSourceLabel">Sumber cuaca</span>
+            <div class="bbf-hseg" role="group" aria-label="Sumber prediksi cuaca">
+              <button type="button" data-hsrc="hybrid" aria-pressed="true" data-i18n="srcHybrid">Hybrid</button>
+              <button type="button" data-hsrc="model" aria-pressed="false" data-i18n="srcModelAi">Model AI</button>
+              <button type="button" data-hsrc="open_meteo" aria-pressed="false" data-i18n="srcOpenMeteo">Open-Meteo</button>
+            </div>
           </div>
           <div id="bbfHimawariColorWrap">
             <div class="bbf-box-head">
@@ -156,7 +184,7 @@
             <div class="bbf-legend-bar" id="bbfHimawariLegendBar"></div>
             <div class="bbf-legend-ticks" id="bbfRainTicks"></div>
           </div>
-          <div class="bbf-hint" data-i18n="himawariHint">Cuaca memakai Himawari-9 AI (0–6 jam) dan Open-Meteo (6–72 jam); traffic memakai LightGBM/forecast (0–24 jam) dan profil historis (24–72 jam).</div>
+          <div class="bbf-hint" data-i18n="himawariHint">Horizon 0–60 menit (6 langkah × 10 menit). Pilihan model cuaca di-rank berdasarkan performa (dari yang paling akurat ke yang paling tidak akurat).</div>
           <div class="bbf-hint bbf-cam-key" data-i18n="otherCams">CCTV lain. Arahkan kursor atau ketuk titik untuk melihat namanya.</div>
         </div>
         <div class="bbf-grid" id="bbfWeatherCards"></div>
@@ -174,9 +202,9 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
   <script src="{{ url_for('static', filename='i18n.js', v='1') }}"></script>
-  <script src="{{ url_for('static', filename='i18n_ramalan.js', v='5') }}"></script>
+  <script src="{{ url_for('static', filename='i18n_ramalan.js', v='10') }}"></script>
   <script>I18n.init();</script>
   <script src="{{ url_for('static', filename='buahbatu_live.js', v='2') }}"></script>
-  <script src="{{ url_for('static', filename='buahbatu_forecast.js', v='11') }}"></script>
+  <script src="{{ url_for('static', filename='buahbatu_forecast.js', v='14') }}"></script>
 </body>
 </html>

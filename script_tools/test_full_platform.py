@@ -118,6 +118,46 @@ class TestFlaskPlatformAPI(unittest.TestCase):
         self.assertEqual(old.status_code, 302)
         self.assertTrue(old.headers["Location"].endswith("/ramalan/buahbatu"))
 
+    def test_cctv_placeholder_forecast_page(self):
+        non_bb = next(
+            m for m in flask_app.markers_global
+            if m.get("cctvId") and (m.get("name") or "").upper() not in (
+                flask_app.BUAHBATU_CAMERA_NAME, "TERUSAN BUAH BATU-JEMBATAN TOL 01"
+            )
+        )
+        res = self.client.get(f"/ramalan/cctv/{non_bb['cctvId']}")
+        self.assertEqual(res.status_code, 200)
+        html = res.get_data(as_text=True)
+        self.assertIn(non_bb["name"], html)
+        self.assertIn(non_bb["proxyStream"], html)
+        self.assertNotIn("buahbatu_forecast.js", html)
+        self.assertNotIn("/api/buahbatu/forecast", html)
+
+        # All data-i18n keys on the placeholder page must exist in i18n_ramalan.js
+        ramalan_i18n = (BASE_DIR / "static" / "i18n_ramalan.js").read_text(encoding="utf-8")
+        defined_keys = set(re.findall(r"^  (\w+): \[", ramalan_i18n, re.M))
+        used_keys = set(re.findall(r'data-i18n(?:-title|-aria|-placeholder)?="(\w+)"', html))
+        self.assertEqual(used_keys - defined_keys, set())
+
+        # Buah Batu TOL 02 redirects to /ramalan/buahbatu
+        bb = next(m for m in flask_app.markers_global if (m.get("name") or "").upper() == flask_app.BUAHBATU_CAMERA_NAME)
+        bb_res = self.client.get(f"/ramalan/cctv/{bb['cctvId']}")
+        self.assertEqual(bb_res.status_code, 302)
+        self.assertTrue(bb_res.headers["Location"].endswith("/ramalan/buahbatu"))
+
+        # Unknown camera returns 404
+        self.assertEqual(self.client.get("/ramalan/cctv/tidak-ada-kamera-xyz").status_code, 404)
+
+        # /ramalan directory page & main map button
+        dir_res = self.client.get("/ramalan")
+        self.assertEqual(dir_res.status_code, 200)
+        dir_html = dir_res.get_data(as_text=True)
+        self.assertIn('href="/ramalan/buahbatu"', dir_html)
+        self.assertIn(f"/ramalan/cctv/{non_bb['cctvId']}", dir_html)
+        dir_used = set(re.findall(r'data-i18n(?:-title|-aria|-placeholder)?="(\w+)"', dir_html))
+        self.assertEqual(dir_used - defined_keys, set())
+        self.assertIn(b'href="/ramalan"', self.client.get("/").data)
+
     def test_about_page(self):
         res = self.client.get("/about")
         self.assertEqual(res.status_code, 200)

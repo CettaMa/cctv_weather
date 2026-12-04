@@ -728,6 +728,33 @@ def about_page():
     return render_template("about.html")
 
 
+@app.route("/ramalan")
+def ramalan_index():
+    """Directory of all CCTV points linking to /ramalan/buahbatu or livefeed-only placeholder pages."""
+    with CATALOG_LOCK:
+        seen = set()
+        cameras = []
+        for m in markers_global:
+            cid = m.get("cctvId") or ""
+            if not cid or cid in seen:
+                continue
+            seen.add(cid)
+            name = m.get("name") or cid
+            is_bb = name.upper() in (BUAHBATU_CAMERA_NAME, "TERUSAN BUAH BATU-JEMBATAN TOL 01")
+            cameras.append({
+                "cctvId": cid,
+                "name": name,
+                "provider": m.get("provider") or "DISKOMINFO",
+                "lat": m.get("lat"),
+                "lng": m.get("lng"),
+                "isRtsp": bool(m.get("isRtsp") or m.get("streamType") == "rtsp"),
+                "sampleDownloaded": m.get("sampleDownloaded") == "YES",
+                "isBuahBatu": is_bb,
+            })
+        cameras.sort(key=lambda c: (0 if c["isBuahBatu"] else 1, c["name"].lower()))
+    return render_template("ramalan_index.html", cameras=cameras)
+
+
 @app.route("/ramalan/buahbatu")
 def buahbatu_page():
     """Replay forecast page (traffic + weather, two minimaps, live video) for CCTV Terusan Buah Batu - Jembatan Tol 02."""
@@ -740,6 +767,26 @@ def buahbatu_page():
             for m in markers_global if m["name"].upper() != BUAHBATU_CAMERA_NAME
         ]
     return render_template("buahbatu.html", live_url=live_url, other_cameras=other_cameras)
+
+
+@app.route("/ramalan/cctv/<path:cctv_id>")
+def cctv_forecast_placeholder(cctv_id: str):
+    """Livefeed-only forecast placeholder page for any non-Buah Batu CCTV point."""
+    with CATALOG_LOCK:
+        cam = next((m for m in markers_global if m.get("cctvId") == cctv_id), None)
+        if cam is None:
+            low = cctv_id.lower()
+            cam = next((m for m in markers_global if (m.get("cctvId") or "").lower() == low), None)
+    if cam is None:
+        return ("CCTV tidak ditemukan", 404)
+    if (cam.get("name") or "").upper() in (BUAHBATU_CAMERA_NAME, "TERUSAN BUAH BATU-JEMBATAN TOL 01"):
+        return redirect(url_for("buahbatu_page"))
+    return render_template(
+        "cctv_placeholder.html",
+        camera=cam,
+        live_url=cam.get("proxyStream", ""),
+        is_rtsp=bool(cam.get("isRtsp") or cam.get("streamType") == "rtsp"),
+    )
 
 
 @app.route("/")
@@ -980,9 +1027,19 @@ def api_weather_himawari_forecast():
             horizon_hours = int(hh_raw)
         except ValueError:
             return jsonify({"status": "error", "reason": f"horizon_hours tidak valid: {hh_raw}"}), 400
+    model_horizon = (request.args.get("model_horizon") or "auto").strip()
+    source_mode = (request.args.get("source_mode") or "hybrid").strip()
     force_refresh = request.args.get("refresh") == "1"
     try:
-        return jsonify(run_forecast(model_name=model_name, origin=origin, steps=steps, horizon_hours=horizon_hours, force_refresh=force_refresh))
+        return jsonify(run_forecast(
+            model_name=model_name,
+            origin=origin,
+            steps=steps,
+            horizon_hours=horizon_hours,
+            model_horizon=model_horizon,
+            source_mode=source_mode,
+            force_refresh=force_refresh,
+        ))
     except ValueError as exc:
         return jsonify({"status": "error", "reason": str(exc)}), 400
     except Exception as exc:
@@ -1089,11 +1146,14 @@ def api_buahbatu_forecast():
         return jsonify({"status": "unavailable", "reason": "outputs/buahbatu_forecast.json belum dibuat"}), 404
     origins = data["asal"]
     wanted = request.args.get("asal")
+    traffic_source = (request.args.get("traffic_source") or "hybrid").strip().lower()
+    if traffic_source not in ("hybrid", "forecast", "historical"):
+        return jsonify({"status": "error", "reason": f"traffic_source tidak valid: {traffic_source}"}), 400
     hh_raw = request.args.get("horizon_hours")
     horizon_hours = None
     if hh_raw is not None and hh_raw.strip():
         try:
-            horizon_hours = max(6, min(72, int(hh_raw)))
+            horizon_hours = max(1, min(72, int(hh_raw)))
         except ValueError:
             return jsonify({"status": "error", "reason": f"horizon_hours tidak valid: {hh_raw}"}), 400
 
@@ -1119,11 +1179,22 @@ def api_buahbatu_forecast():
         for arah, m_dict in item["pred"].items()
     }
 
-    extra_payload = {}
+    extra_payload = {"traffic_source": traffic_source}
     if horizon_hours is not None and horizon_hours > 6:
         profile = _build_buahbatu_seasonal_profile(data)
         horizons_min = [i * 5 for i in range(data["h_max"] + 1)]
-        source_tiers = ["observed"] + ["forecast_lgbm"] * data["h_max"]
+
+        if traffic_source == "historical":
+            source_tiers = ["observed"] + ["historical_3d"] * data["h_max"]
+            for i in range(1, data["h_max"] + 1):
+                t_dt = asal_dt + timedelta(minutes=i * 5)
+                is_wknd = 1 if t_dt.weekday() >= 5 else 0
+                slot = t_dt.hour * 2 + (1 if t_dt.minute >= 30 else 0)
+                for arah in ("menjauhi", "mendekati"):
+                    for metric in ("flow", "smp"):
+                        pred_out[arah][metric][i - 1] = round(profile[(arah, metric, is_wknd, slot)])
+        else:
+            source_tiers = ["observed"] + ["forecast_lgbm"] * data["h_max"]
 
         # Anchor anomaly at 6h end of LightGBM prediction
         anom_6h = {}
@@ -1142,7 +1213,10 @@ def api_buahbatu_forecast():
             is_wknd = 1 if target_dt.weekday() >= 5 else 0
             slot = target_dt.hour * 2 + (1 if target_dt.minute >= 30 else 0)
             horizons_min.append(lead_min)
-            if lead_min <= 1440:
+            if traffic_source == "historical":
+                source_tiers.append("historical_3d")
+                decay = 0.0
+            elif traffic_source == "forecast" or lead_min <= 1440:
                 source_tiers.append("forecast_1d")
                 decay = math.exp(-(lead_min - 360) / 360.0)
             else:
@@ -1154,6 +1228,29 @@ def api_buahbatu_forecast():
                     pred_out[arah][metric].append(round(val))
 
         extra_payload["horizons_min"] = horizons_min
+        extra_payload["source_tiers"] = source_tiers
+        extra_payload["horizon_hours"] = horizon_hours
+    elif horizon_hours is not None:
+        n_steps = min(data["h_max"], horizon_hours * 12)
+        if traffic_source == "historical":
+            profile = _buahbatu_diurnal_profile(data)
+            asal_dt = datetime.fromisoformat(asal_iso)
+            for i in range(1, n_steps + 1):
+                t_dt = asal_dt + timedelta(minutes=i * 5)
+                is_wknd = 1 if t_dt.weekday() >= 5 else 0
+                slot = t_dt.hour * 2 + (1 if t_dt.minute >= 30 else 0)
+                for arah in ("menjauhi", "mendekati"):
+                    for metric in ("flow", "smp"):
+                        pred_out[arah][metric][i - 1] = round(profile[(arah, metric, is_wknd, slot)])
+            source_tiers = ["observed"] + ["historical_3d"] * n_steps
+        else:
+            source_tiers = ["observed"] + ["forecast_lgbm"] * n_steps
+        for arah in ("menjauhi", "mendekati"):
+            for metric in ("flow", "smp"):
+                pred_out[arah][metric] = pred_out[arah][metric][:n_steps]
+        for k, vals in window.items():
+            window[k] = vals[:offset_asal + n_steps + 1]
+        extra_payload["horizons_min"] = [i * 5 for i in range(0, n_steps + 1)]
         extra_payload["source_tiers"] = source_tiers
         extra_payload["horizon_hours"] = horizon_hours
 

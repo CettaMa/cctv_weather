@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TENKOU-TK — Telkom University-Kyoto University Environmental &amp; Kinetic Observation Unit ({{ marker_count }} kamera)</title>
-  
+
   <!-- Font Public Sans dari Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  
+
   <!-- Leaflet & GIS Libraries -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4/dist/maplibre-gl.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
-  
+
   <style>
     /* ===== Tema Warna (Dark Default / Light Variant) ===== */
     :root {
@@ -1290,6 +1290,7 @@
     <div class="top-actions">
       <button id="openCctvWallBtn" class="hud-action-btn" type="button" title="Buka CCTV Wall Multi-Grid Koridor" data-i18n-title="wallTitleAttr"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2"/><line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg> <span class="btn-label" data-i18n="wallButton">CCTV Wall</span></button>
       <button id="openFloodRiskBtn" class="hud-action-btn" type="button" title="Peringatan Dini Banjir & Cuaca" data-i18n-title="floodTitleAttr"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="16" y1="13" x2="16" y2="21"/><line x1="8" y1="13" x2="8" y2="21"/><line x1="12" y1="15" x2="12" y2="23"/><path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/></svg> <span class="btn-label" data-i18n="floodButton">Banjir &amp; Cuaca</span></button>
+      <a class="hud-action-btn" href="{{ url_for('ramalan_index') }}" title="Ramalan CCTV" data-i18n-title="ramalanDirButton" style="text-decoration:none"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg> <span class="btn-label" data-i18n="ramalanDirButton">Ramalan CCTV</span></a>
       <a class="hud-action-btn" href="{{ url_for('about_page') }}" title="Tentang" data-i18n-title="about" style="text-decoration:none"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg> <span class="btn-label" data-i18n="about">Tentang</span></a>
       <div class="lang-switch" role="group" aria-label="Language / Bahasa / 言語">
         <button type="button" data-lang="id" lang="id" title="Bahasa Indonesia" aria-pressed="true">ID</button>
@@ -1316,13 +1317,13 @@
       <h2><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg> <span data-i18n="leftHead">Filter &amp; Lapisan Spasial</span></h2>
       <button id="closeLeftPanelBtn" class="panel-close-btn" type="button" aria-label="Tutup Panel Kontrol" data-i18n-aria="closeLeft"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </header>
-    
+
     <div class="panel-content">
       <!-- Section 1: Pencarian & Filter -->
       <div class="control-section">
         <label for="searchBox" class="section-label" data-i18n="searchLabel">Pencarian &amp; Filter Cepat</label>
         <input id="searchBox" class="controls-input" type="search" placeholder="Cari nama CCTV atau provider..." data-i18n-placeholder="searchPlaceholder" aria-label="Cari nama CCTV atau provider" data-i18n-aria="searchAria">
-        
+
         <!-- Preset Corridor Chips -->
         <div class="preset-chips-container" role="group" aria-label="Filter Koridor Cepat" data-i18n-aria="presetAria">
           <button class="preset-chip active" data-preset="ALL" data-i18n="presetAll">Semua</button>
@@ -1408,7 +1409,7 @@
       <!-- Section 2: Lapisan Spasial & Cuaca -->
       <div class="control-section" style="border-top: 1px solid var(--border); padding-top: 10px;">
         <span class="section-label" data-i18n="layersHead">Lapisan Spasial &amp; Cuaca</span>
-        
+
         <!-- Lapisan Arah Hadap (Perspektif Kamera) -->
         <label class="toggle-label">
           <input id="togglePerspectives" type="checkbox">
@@ -1479,7 +1480,7 @@
           <input id="toggleSpatialMetrics" type="checkbox" checked>
           <span data-i18n="layerSpatial">Pusat &amp; Radius Dispersi</span>
         </label>
-        
+
         <!-- Simulasi Jangkauan -->
         <div class="toggle-row">
           <label for="radiusFilter" class="toggle-label" style="margin: 0;">
@@ -1511,7 +1512,7 @@
         <button id="closeStatsBtn" class="panel-close-btn" type="button" aria-label="Tutup Analisis Distribusi" data-i18n-aria="closeStats"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
     </header>
-    
+
     <div class="panel-body">
       <!-- Metrik Spasial -->
       <div>
@@ -1554,7 +1555,7 @@
           <div id="topIntersectionsList" style="display: flex; flex-direction: column; gap: 4px;"></div>
         </div>
       </div>
-      
+
       <!-- Chart Keaktifan -->
       <div style="border-top: 1px solid var(--border); padding-top: 10px;">
         <div class="section-label" data-i18n="statusHead">Status Keaktifan CCTV</div>
@@ -1851,8 +1852,8 @@
 
     // Popup Content HTML
     function popupHtml(item) {
-      const sampleText = item.sampleDownloaded === "YES" 
-        ? `<span style='color:var(--success); font-weight:600;'>${t('downloadedActive')}</span>` 
+      const sampleText = item.sampleDownloaded === "YES"
+        ? `<span style='color:var(--success); font-weight:600;'>${t('downloadedActive')}</span>`
         : `<span style='color:var(--danger); font-weight:600;'>${t('notDownloaded')}</span>`;
       const mapsUrl = `https://www.google.com/maps?q=${item.lat},${item.lng}`;
       const streamSrc = item.proxyStream || item.stream;
@@ -1878,7 +1879,7 @@
              <span>${item.intersectionDistance ? item.intersectionDistance + 'm' : '-'} (${item.within100m ? '<span style="color:var(--success); font-weight:600;">&lt;100m</span>' : '<span style="color:var(--muted-2);">&gt;100m</span>'})</span>
            </div>`
         : "";
-      const methodLabel = item.opticalFlowDetected 
+      const methodLabel = item.opticalFlowDetected
         ? `<span style="color:var(--success); font-weight:600;">${t('opticalFlow')} (${Math.round((item.confidence || 0.8) * 100)}%)</span>`
         : `<span style="color:var(--muted);">${t('osmSnap')}</span>`;
       const perspInfo = (item.bearing !== undefined && item.bearing !== null)
@@ -1895,8 +1896,8 @@
       const hasRois = item.hasRois && item.rois && item.rois.length > 0;
       const los = item.levelOfService || {};
       const losColor = los.color || 'var(--accent)';
-      
-      const speedTelemetryHtml = item.avgSpeedKmh 
+
+      const speedTelemetryHtml = item.avgSpeedKmh
         ? `<div class="popup-row" style="margin-top: 4px; border-top: 1px dashed var(--border); padding-top: 4px;">
              <span>${t('estSpeed')}</span>
              <b style="color:${losColor};">${item.avgSpeedKmh} km/h (LOS ${los.code || 'B'}: ${tv(los.description || 'Lancar')})</b>
@@ -1905,7 +1906,7 @@
              <span>${t('vehicleFlow')}</span>
              <span>${t('flowValue', { flow: item.flowPerHour || 0, total: item.totalVehicles || 0 })}</span>
            </div>`
-        : (hasRois 
+        : (hasRois
             ? `<div class="popup-row" style="margin-top: 4px; border-top: 1px dashed var(--border); padding-top: 4px;">
                  <span>${t('roiRow')}</span>
                  <span style="color:var(--success); font-weight:600;">${t('roiAvailable', { n: item.roiCount })}</span>
@@ -1932,6 +1933,14 @@
            ${hasRois ? `<button type="button" class="toggle-roi-btn inline-action-btn outline block">${t('toggleRoi', { n: item.roiCount })}</button>` : ''}`
         : "";
 
+      const isBuahBatuTol = /TERUSAN BUAH BATU-JEMBATAN TOL 0[12]/i.test(item.name || "");
+      const forecastHref = isBuahBatuTol
+        ? "/ramalan/buahbatu"
+        : (item.cctvId ? `/ramalan/cctv/${encodeURIComponent(item.cctvId)}` : "");
+      const forecastLinkHtml = forecastHref
+        ? `<a href="${forecastHref}" class="inline-action-btn outline block bbf-open-link" style="margin-top:6px;text-align:center;text-decoration:none">${isBuahBatuTol ? t('forecastLink') : t('forecastPlaceholderLink')}</a>`
+        : "";
+
       return `
         <div class="popup-title">${item.name}</div>
         <div class="popup-row"><span>${t('providerRow')}</span> ${item.provider || "DISKOMINFO"}</div>
@@ -1948,6 +1957,7 @@
           ${streamLink}
           ${sampleLink}
         </div>
+        ${forecastLinkHtml}
       `;
     }
 
@@ -1980,7 +1990,9 @@
     let himawariBoundaryGeo = null;
     let himawariFrame = 1;
     let himawariMode = 'tbb';
-    let himawariModel = 'lightgbm';
+    let himawariModel = 'xgboost';
+    let himawariModelHorizon = 'auto';
+    let himawariSourceMode = 'hybrid';
     let himawariOrigin = 'realtime';
     let himawariAutoRange = true;
     let himawariMinK = 195;
@@ -2008,7 +2020,7 @@
     const resetFiltersBtn = document.getElementById("resetFiltersBtn");
     const emptyStateNotice = document.getElementById("emptyStateNotice");
     const emptyResetBtn = document.getElementById("emptyResetBtn");
-    
+
     const togglePerspectives = document.getElementById("togglePerspectives");
     const toggleIntersections = document.getElementById("toggleIntersections");
     const toggleWeather = document.getElementById("toggleWeather");
@@ -2053,7 +2065,7 @@
 
       CCTV_MARKERS.forEach(item => {
         providers.add(item.provider || "DISKOMINFO");
-        
+
         let name = item.name.toUpperCase();
         name = name.replace(/^CCTV\s+/, "");
         name = name.replace(/^(TB\s+JL[\.\s]*|TB\s+|JL[\.\s]*|DEPAN\s+)/, "");
@@ -2061,7 +2073,7 @@
         let area = match ? match[0].trim() : name;
         if (area.length === 0) area = "LAINNYA";
         areas.add(area);
-        
+
         item._parsedArea = area;
       });
 
@@ -2315,7 +2327,7 @@
         document.getElementById('dispersionVal').textContent = '-';
         document.getElementById('areaVal').textContent = '-';
         document.getElementById('densityVal').textContent = '-';
-        
+
         if (meanCenterMarker) { map.removeLayer(meanCenterMarker); meanCenterMarker = null; }
         if (dispersionCircle) { map.removeLayer(dispersionCircle); dispersionCircle = null; }
         return;
@@ -2455,7 +2467,7 @@
       const cardinalVal = cardinalFilter ? cardinalFilter.value : "ALL";
       const radiusVal = parseInt(radiusFilter.value, 10);
       const hexbinVal = parseInt(hexbinFilter.value, 10);
-      
+
       markerLayer.clearLayers();
       radiusLayer.clearLayers();
       if (heatLayer) { map.removeLayer(heatLayer); heatLayer = null; }
@@ -2472,7 +2484,7 @@
         const matchesArea = areaVal === "ALL" || item._parsedArea === areaVal;
         const matchesCardinal = cardinalVal === "ALL" || (item.cardinal || "") === cardinalVal;
         const matchesRtsp = !isRtspFilterActive || item.isRtsp === true;
-        
+
         let matchesRoi = true;
         if (roiFilterVal === "WITH_ROI") {
           matchesRoi = item.hasRois === true;
@@ -2493,7 +2505,7 @@
 
         filtered.push(item);
         bounds.push([item.lat, item.lng]);
-        
+
         if (radiusVal > 0 && hexbinVal === 0 && !toggleHeatmap.checked) {
           L.circle([item.lat, item.lng], {
             radius: radiusVal,
@@ -2515,7 +2527,7 @@
         const bbox = turf.bbox(points);
         const cellSide = hexbinVal === 1 ? 1.0 : 1.4142;
         const squaregrid = turf.squareGrid(bbox, cellSide, { units: 'kilometers' });
-        
+
         const gridbins = [];
         let maxCount = 0;
         turf.featureEach(squaregrid, function (currentFeature) {
@@ -2527,7 +2539,7 @@
             gridbins.push(currentFeature);
           }
         });
-        
+
         hexLayer = L.geoJSON(turf.featureCollection(gridbins), {
           style: function (feature) {
             const count = feature.properties.count;
@@ -2557,7 +2569,7 @@
         filtered.forEach((item) => {
           const marker = L.marker([item.lat, item.lng], { icon: markerIcon(item.sampleDownloaded) })
             .bindPopup(popupHtml(item));
-          
+
           marker.on('click', () => {
             if (highlightedCone) { map.removeLayer(highlightedCone); highlightedCone = null; }
             if (item.bearing !== undefined && item.bearing !== null) {
@@ -2686,7 +2698,7 @@
           const lat = parseFloat(el.getAttribute('data-lat'));
           const lng = parseFloat(el.getAttribute('data-lng'));
           map.flyTo([lat, lng], 16, { duration: 0.8 });
-          
+
           if (!toggleIntersections.checked) {
             toggleIntersections.checked = true;
             renderIntersections();
@@ -2965,7 +2977,7 @@
         vectors.forEach(v => {
           const rotDeg = (v.deg + 180) % 360; // Arrow points towards flow
           const speedColor = v.speed > 25 ? '#EF4444' : (v.speed > 15 ? '#F59E0B' : '#06B6D4');
-          
+
           const icon = L.divIcon({
             className: 'wind-vector-div',
             html: `
@@ -3562,6 +3574,17 @@
         const targetMin = Number(btn.dataset.min);
         btn.setAttribute('aria-pressed', String(targetMin === leadMin));
       });
+      const availHorizons = himawariData.available_model_horizons || ['10'];
+      document.querySelectorAll('.himawari-mhor-btn').forEach(btn => {
+        const mh = btn.dataset.mhor;
+        const supported = mh === 'auto' || availHorizons.includes(mh);
+        btn.disabled = !supported || himawariSourceMode === 'open_meteo';
+        btn.style.opacity = btn.disabled ? '0.45' : '1';
+        btn.setAttribute('aria-pressed', String(mh === (himawariData.model_horizon || himawariModelHorizon)));
+      });
+      document.querySelectorAll('.himawari-src-btn').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.src === himawariSourceMode));
+      });
 
       const s = (himawariData.summaries || [])[himawariFrame];
       const [rangeMin, rangeMax] = _effectiveHimawariRange();
@@ -3628,7 +3651,12 @@
 
       showToast(t('toastHimawari'), '🛰️');
       try {
-        const qs = new URLSearchParams({ model: himawariModel, horizon_hours: '72' });
+        const qs = new URLSearchParams({
+          model: himawariModel,
+          horizon_hours: '1',
+          model_horizon: himawariModelHorizon,
+          source_mode: himawariSourceMode,
+        });
         if (himawariOrigin) qs.set('origin', himawariOrigin);
         const res = await fetch(`/api/weather/himawari/forecast?${qs.toString()}`);
         const data = await res.json();
@@ -3705,10 +3733,29 @@
           <div class="himawari-row">
             <span class="himawari-label" data-i18n="himawariModelLabel"></span>
             <select id="himawariModelSelect" class="himawari-select">
-              <option value="lightgbm" ${himawariModel === 'lightgbm' ? 'selected' : ''}>LightGBM (+10/30/60m)</option>
-              <option value="gradient_boosting" ${himawariModel === 'gradient_boosting' ? 'selected' : ''}>Gradient Boosting (23 lag)</option>
-              <option value="ann" ${himawariModel === 'ann' ? 'selected' : ''}>ANN MLP (10 lag)</option>
+              <option value="xgboost" ${himawariModel === 'xgboost' ? 'selected' : ''}>#1 XGBoost</option>
+              <option value="lightgbm" ${himawariModel === 'lightgbm' ? 'selected' : ''}>#2 LightGBM</option>
+              <option value="catboost" ${himawariModel === 'catboost' ? 'selected' : ''}>#3 CatBoost</option>
+              <option value="gradient_boosting" ${himawariModel === 'gradient_boosting' ? 'selected' : ''}>#4 Gradient Boosting</option>
+              <option value="ann" ${himawariModel === 'ann' ? 'selected' : ''}>#5 ANN MLP</option>
             </select>
+          </div>
+          <div class="himawari-row">
+            <span class="himawari-label" data-i18n="himawariModelHorizonLabel"></span>
+            <div class="himawari-seg" role="group">
+              <button type="button" class="himawari-mhor-btn" data-mhor="auto" aria-pressed="${himawariModelHorizon === 'auto'}">Auto</button>
+              <button type="button" class="himawari-mhor-btn" data-mhor="10" aria-pressed="${himawariModelHorizon === '10'}">10m</button>
+              <button type="button" class="himawari-mhor-btn" data-mhor="30" aria-pressed="${himawariModelHorizon === '30'}">30m</button>
+              <button type="button" class="himawari-mhor-btn" data-mhor="60" aria-pressed="${himawariModelHorizon === '60'}">60m</button>
+            </div>
+          </div>
+          <div class="himawari-row">
+            <span class="himawari-label" data-i18n="himawariSourceLabel"></span>
+            <div class="himawari-seg" role="group">
+              <button type="button" class="himawari-src-btn" data-src="hybrid" aria-pressed="${himawariSourceMode === 'hybrid'}" data-i18n="himawariSrcHybrid"></button>
+              <button type="button" class="himawari-src-btn" data-src="model" aria-pressed="${himawariSourceMode === 'model'}" data-i18n="himawariSrcModel"></button>
+              <button type="button" class="himawari-src-btn" data-src="open_meteo" aria-pressed="${himawariSourceMode === 'open_meteo'}" data-i18n="himawariSrcOmOnly"></button>
+            </div>
           </div>
           ${(himawariData.available_origins || []).length ? `
           <div class="himawari-row">
@@ -3751,11 +3798,9 @@
           <input id="himawariHorizonSlider" type="range" min="0" max="${Math.max(0, times.length - 1)}" value="${himawariFrame}" step="1" style="width:100%; cursor:pointer;">
           <div class="himawari-row" style="gap:4px; flex-wrap:wrap;">
             <button type="button" class="himawari-btn himawari-qstep-btn" data-min="0">t0</button>
-            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="60">+1j</button>
-            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="360">+6j</button>
-            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="1440">+24j</button>
-            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="2880">+48j</button>
-            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="4320">+72j</button>
+            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="10">+10m</button>
+            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="30">+30m</button>
+            <button type="button" class="himawari-btn himawari-qstep-btn" data-min="60">+60m</button>
             <button type="button" id="himawariPlayBtn" class="himawari-btn" style="margin-left:auto;"></button>
           </div>
           <div id="himawariSummaryLine" class="himawari-mono"></div>
@@ -3814,6 +3859,21 @@
             renderHimawariForecast(true);
           });
         }
+
+        div.querySelectorAll('.himawari-mhor-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (btn.disabled) return;
+            himawariModelHorizon = btn.dataset.mhor;
+            renderHimawariForecast(true);
+          });
+        });
+
+        div.querySelectorAll('.himawari-src-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            himawariSourceMode = btn.dataset.src;
+            renderHimawariForecast(false);
+          });
+        });
 
         const originSelect = div.querySelector('#himawariOriginSelect');
         if (originSelect) {
@@ -3913,12 +3973,12 @@
       if (toggleHeatmap.checked) hexbinFilter.value = "0";
       renderMarkers(false);
     });
-    
+
     hexbinFilter.addEventListener("change", () => {
       if (hexbinFilter.value !== "0") toggleHeatmap.checked = false;
       renderMarkers(false);
     });
-    
+
     toggleSpatialMetrics.addEventListener("change", () => renderMarkers(false));
 
     function setPanelOpen(panel, toggleBtn, open) {
@@ -3949,11 +4009,11 @@
       const toastMsg = document.getElementById('toastMessage');
       const toastIco = document.getElementById('toastIcon');
       if (!toast) return;
-      
+
       toastMsg.textContent = message;
       toastIco.textContent = icon;
       toast.classList.add('show');
-      
+
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         toast.classList.remove('show');
@@ -3993,7 +4053,7 @@
       try {
         const response = await fetch('/api/refresh-status?sync=1', { method: 'POST' });
         const data = await response.json();
-        
+
         if (data.success && data.statuses) {
           let activeTotal = 0;
           let missingTotal = 0;
@@ -4010,8 +4070,8 @@
           // Re-render map and charts
           renderMarkers(false);
 
-          const timeStr = data.state && data.state.last_refreshed_at 
-            ? data.state.last_refreshed_at.split(' ')[1] 
+          const timeStr = data.state && data.state.last_refreshed_at
+            ? data.state.last_refreshed_at.split(' ')[1]
             : new Date().toLocaleTimeString(I18n.locale, { hour: '2-digit', minute: '2-digit' });
           const durStr = data.state && data.state.duration_seconds ? ` (${data.state.duration_seconds}s)` : '';
 
@@ -4507,7 +4567,7 @@
     map.on('popupopen', function(e) {
       const popupNode = e.popup._contentNode;
       if (!popupNode) return;
-      
+
       const videoElem = popupNode.querySelector('video.cctv-live-player');
       const mjpegElem = popupNode.querySelector('img.cctv-live-mjpeg');
       const mediaElem = videoElem || mjpegElem;
@@ -4642,6 +4702,10 @@
             const speedText = cam.avgSpeedKmh ? `${cam.avgSpeedKmh} km/h (LOS ${los.code || 'B'})` : 'Online';
 
             const isCamRtsp = cam.isRtsp === true || cam.streamType === 'rtsp';
+            const isCamBuahBatu = /TERUSAN BUAH BATU-JEMBATAN TOL 0[12]/i.test(cam.name || '');
+            const camForecastHref = isCamBuahBatu
+              ? '/ramalan/buahbatu'
+              : (cam.cctvId ? `/ramalan/cctv/${encodeURIComponent(cam.cctvId)}` : '/ramalan');
             const card = document.createElement('div');
             card.className = 'cctv-wall-card';
             card.innerHTML = `
@@ -4656,7 +4720,10 @@
               </div>
               <footer>
                 <span>${tv(cam.intersectionName || cam.perempatanName) || t('roadSegment')}</span>
-                <button type="button" class="jump-from-wall-btn inline-action-btn">${t('viewMap')}</button>
+                <span style="display:inline-flex; gap:6px; align-items:center;">
+                  <a class="inline-action-btn outline" href="${camForecastHref}" style="text-decoration:none">${t('wallForecastBtn')}</a>
+                  <button type="button" class="jump-from-wall-btn inline-action-btn">${t('viewMap')}</button>
+                </span>
               </footer>
             `;
 
@@ -4858,7 +4925,7 @@
       updateTopIntersectionsUI();
       initServerSentEvents();
       I18n.onChange(relocalizeMap);
-      
+
       // Load initial refresh metadata
       fetch('/api/status?meta=1')
         .then(res => res.json())
@@ -4873,21 +4940,6 @@
       if (isMobile) {
         setPanelOpen(statsPanel, toggleStatsBtn, false);
       }
-    });
-  </script>
-  <script>
-    // TOL 01 dan TOL 02 berkoordinat sama di katalog sehingga markernya bertumpuk;
-    // popup keduanya diberi tautan ke halaman ramalan TOL 02.
-    map.on("popupopen", (e) => {
-      const node = e.popup && e.popup._contentNode;
-      const title = node && node.querySelector(".popup-title");
-      if (!title || !/TERUSAN BUAH BATU-JEMBATAN TOL 0[12]/i.test(title.textContent) || node.querySelector(".bbf-open-link")) return;
-      const link = document.createElement("a");
-      link.href = "{{ url_for('buahbatu_page') }}";
-      link.className = "inline-action-btn outline block bbf-open-link";
-      link.style.cssText = "margin-top:6px;text-align:center;text-decoration:none";
-      link.textContent = I18n.t("forecastLink");
-      node.appendChild(link);
     });
   </script>
 </body>

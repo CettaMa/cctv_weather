@@ -197,6 +197,9 @@ I18n.add({
   statusRow: ["Status:", "状態：", "Status:"],
   openMaps: ["Buka di Maps", "Googleマップで開く", "Open in Maps"],
   forecastLink: ["Halaman ramalan traffic & cuaca (TOL 02)", "交通・気象予測ページ（TOL 02）", "Traffic and weather forecast page (TOL 02)"],
+  forecastPlaceholderLink: ["Halaman ramalan (livefeed)", "予測ページ（ライブ映像）", "Forecast page (livefeed)"],
+  ramalanDirButton: ["Ramalan CCTV", "CCTV予測一覧", "CCTV Forecasts"],
+  wallForecastBtn: ["Livefeed / Ramalan", "ライブ・予測", "Livefeed / Forecast"],
 
   // analisis dan lapisan
   meanCenterTitle: ["Pusat Rata-rata (Mean Center)", "平均中心（Mean Center）", "Mean centre"],
@@ -283,8 +286,13 @@ I18n.add({
   himawariAutoRange: ["Otomatis", "自動", "Auto"],
   himawariOpacity: ["Opasitas:", "不透明度：", "Opacity:"],
   himawariPalette: ["Palet:", "パレット：", "Palette:"],
-  himawariSrcAi: ["Himawari-9 AI (0–6j)", "ひまわり9号 AI (0–6時間)", "Himawari-9 AI (0–6h)"],
-  himawariSrcOpenMeteo: ["Open-Meteo (6–72j)", "Open-Meteo (6–72時間)", "Open-Meteo (6–72h)"],
+  himawariSrcAi: ["Himawari-9 AI (0–60m)", "ひまわり9号 AI (0–60分)", "Himawari-9 AI (0–60m)"],
+  himawariSrcOpenMeteo: ["Open-Meteo (0–60m)", "Open-Meteo (0–60分)", "Open-Meteo (0–60m)"],
+  himawariModelHorizonLabel: ["Horizon Model:", "モデル予測時間：", "Model Horizon:"],
+  himawariSourceLabel: ["Sumber:", "データソース：", "Source:"],
+  himawariSrcHybrid: ["Hybrid", "ハイブリッド", "Hybrid"],
+  himawariSrcModel: ["Model AI", "AIモデル", "AI Model"],
+  himawariSrcOmOnly: ["Open-Meteo", "Open-Meteo", "Open-Meteo"],
 
   // refresh status
   scanning: ["Memindai {n} Kamera...", "カメラ{n}台を確認中…", "Scanning {n} cameras..."],

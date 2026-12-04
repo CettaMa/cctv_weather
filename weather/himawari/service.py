@@ -65,6 +65,16 @@ SUPPORTED_MODELS: Dict[str, Dict[str, str]] = {
         "30": "lightgbm_30min.joblib",
         "60": "lightgbm_60min.joblib",
     },
+    "xgboost": {
+        "10": "xgboost_10min.joblib",
+        "30": "xgboost_30min.joblib",
+        "60": "xgboost_60min.joblib",
+    },
+    "catboost": {
+        "10": "catboost_10min.joblib",
+        "30": "catboost_30min.joblib",
+        "60": "catboost_60min.joblib",
+    },
     "gradient_boosting": {
         "10": "gradient_boosting_10min.joblib",
     },
@@ -79,7 +89,17 @@ EVAL_SUMMARIES: Dict[str, Dict[str, Dict[str, float]]] = {
         "10": {"mae": 1.43, "rmse": 3.01, "r2": 0.88},
         "30": {"mae": 3.36, "rmse": 5.67, "r2": 0.59},
         "60": {"mae": 5.75, "rmse": 8.50, "r2": 0.07},
-    }
+    },
+    "xgboost": {
+        "10": {"mae": 1.42, "rmse": 3.02, "r2": 0.88},
+        "30": {"mae": 3.31, "rmse": 5.67, "r2": 0.59},
+        "60": {"mae": 5.65, "rmse": 8.45, "r2": 0.09},
+    },
+    "catboost": {
+        "10": {"mae": 1.52, "rmse": 3.04, "r2": 0.88},
+        "30": {"mae": 3.46, "rmse": 5.68, "r2": 0.59},
+        "60": {"mae": 5.86, "rmse": 8.42, "r2": 0.09},
+    },
 }
 
 WIB = timezone(timedelta(hours=7))
@@ -119,6 +139,14 @@ class _LightGBMModelShim(_BaseModelShim):
     """Minimal shim matching ``himawari_AI.models.lightgbm_model.LightGBMModel``."""
 
 
+class _XGBoostModelShim(_BaseModelShim):
+    """Minimal shim matching ``himawari_AI.models.xgboost_model.XGBoostModel``."""
+
+
+class _CatBoostModelShim(_BaseModelShim):
+    """Minimal shim matching ``himawari_AI.models.catboost_model.CatBoostModel``."""
+
+
 def _load_joblib_with_shim(model_path: Path) -> Any:
     """Load a ``himawari_AI`` joblib artifact without ``himawari_AI`` on ``sys.path``."""
     shim_models = types.ModuleType("models")
@@ -127,16 +155,22 @@ def _load_joblib_with_shim(model_path: Path) -> Any:
     shim_ann = types.ModuleType("models.ann")
     shim_gb = types.ModuleType("models.gradient_boosting")
     shim_lgb = types.ModuleType("models.lightgbm_model")
+    shim_xgb = types.ModuleType("models.xgboost_model")
+    shim_cat = types.ModuleType("models.catboost_model")
 
     shim_base.BaseModel = _BaseModelShim  # type: ignore[attr-defined]
     shim_ann.ANNModel = _ANNModelShim  # type: ignore[attr-defined]
     shim_gb.GradientBoostingModel = _GradientBoostingModelShim  # type: ignore[attr-defined]
     shim_lgb.LightGBMModel = _LightGBMModelShim  # type: ignore[attr-defined]
+    shim_xgb.XGBoostModel = _XGBoostModelShim  # type: ignore[attr-defined]
+    shim_cat.CatBoostModel = _CatBoostModelShim  # type: ignore[attr-defined]
 
     shim_models.base = shim_base  # type: ignore[attr-defined]
     shim_models.ann = shim_ann  # type: ignore[attr-defined]
     shim_models.gradient_boosting = shim_gb  # type: ignore[attr-defined]
     shim_models.lightgbm_model = shim_lgb  # type: ignore[attr-defined]
+    shim_models.xgboost_model = shim_xgb  # type: ignore[attr-defined]
+    shim_models.catboost_model = shim_cat  # type: ignore[attr-defined]
 
     shims = {
         "models": shim_models,
@@ -144,6 +178,8 @@ def _load_joblib_with_shim(model_path: Path) -> Any:
         "models.ann": shim_ann,
         "models.gradient_boosting": shim_gb,
         "models.lightgbm_model": shim_lgb,
+        "models.xgboost_model": shim_xgb,
+        "models.catboost_model": shim_cat,
     }
 
     with _MODEL_LOCK:
@@ -184,9 +220,15 @@ def _get_model(model_name: str, horizon_key: str = "10") -> Any:
 
 
 def _get_window_size(model: Any) -> int:
-    """Read expected lag count from the wrapped scikit-learn / LightGBM estimator."""
+    """Read expected lag count from the wrapped scikit-learn / LightGBM / XGBoost / CatBoost estimator."""
     inner = getattr(model, "_model", model)
-    return int(getattr(inner, "n_features_in_", 23))
+    n_in = int(getattr(inner, "n_features_in_", 0) or 0)
+    if n_in > 0:
+        return n_in
+    feat_names = getattr(inner, "feature_names_", None)
+    if feat_names:
+        return len(feat_names)
+    return 24
 
 
 # =====================================================================
@@ -732,9 +774,18 @@ def run_forecast(
     origin: Optional[str] = None,
     steps: int = MAX_ROLLOUT_STEPS,
     horizon_hours: Optional[int] = None,
+    model_horizon: str = "auto",
+    source_mode: str = "hybrid",
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Run Himawari-9 ``tbb_13`` forecast (and optional 72h Open-Meteo hybrid extension)."""
+    """Run Himawari-9 ``tbb_13`` forecast with configurable horizon & source mode."""
+    model_horizon = (model_horizon or "auto").strip().lower()
+    if model_horizon not in ("auto", "10", "30", "60"):
+        raise ValueError(f"model_horizon tidak valid: '{model_horizon}'.")
+    source_mode = (source_mode or "hybrid").strip().lower()
+    if source_mode not in ("hybrid", "model", "open_meteo"):
+        raise ValueError(f"source_mode tidak valid: '{source_mode}'.")
+
     if horizon_hours is not None:
         horizon_hours = max(1, min(72, int(horizon_hours)))
         steps = 36 if horizon_hours >= 6 else max(1, horizon_hours * 6)
@@ -790,7 +841,11 @@ def run_forecast(
                 )
                 data_mode = "synthetic_sample"
 
-    cache_key = (model_name, data_mode, f"{token}:{steps}:{horizon_hours}:{scaler['mean']}:{scaler['std']}")
+    cache_key = (
+        model_name,
+        data_mode,
+        f"{token}:{steps}:{horizon_hours}:{model_horizon}:{source_mode}:{scaler['mean']}:{scaler['std']}",
+    )
     if not force_refresh:
         with _CACHE_LOCK:
             cached = _FORECAST_CACHE.get(cache_key)
@@ -819,52 +874,80 @@ def run_forecast(
     risk_frames.append(t0_risk.tolist())
     summaries.append(_summarize_frame(t0_flat, t0_cloud, t0_risk))
 
-    # 10-min rollout state for intermediate or single-horizon steps
-    model_10 = horizon_models["10"]
-    w10 = _get_window_size(model_10)
-    rollout_window = obs_scaled[:, -w10:].copy()
-
-    bias = float(scaler["bias"])
-    step_bias = scaler["step_bias"]
+    # 10-min / 30-min / 60-min ML forecast depending on model_horizon & source_mode
     direct_horizons = sorted(int(k) for k in horizon_models.keys())
+    effective_model_horizon = model_horizon if (model_horizon == "auto" or model_horizon in horizon_models) else "10"
 
-    for step_idx in range(steps):
-        lead_min = (step_idx + 1) * NATIVE_INTERVAL_MINUTES
-        lead_key = str(lead_min)
-        step_bias_val = float(step_bias[step_idx]) if step_idx < len(step_bias) else 0.0
+    if source_mode != "open_meteo":
+        bias = float(scaler["bias"])
+        step_bias = scaler["step_bias"]
 
-        # Always advance 10-min rollout state so intermediate steps stay continuous
-        pred_10_scaled = np.asarray(model_10.predict(rollout_window), dtype=np.float64).ravel()
-        pred_10_scaled = pred_10_scaled + bias + step_bias_val
-        rollout_window[:, :-1] = rollout_window[:, 1:]
-        rollout_window[:, -1] = pred_10_scaled
-
-        if lead_key in horizon_models and lead_key != "10":
-            direct_model = horizon_models[lead_key]
-            w_dir = _get_window_size(direct_model)
-            pred_scaled = np.asarray(
-                direct_model.predict(obs_scaled[:, -w_dir:]), dtype=np.float64
-            ).ravel()
+        if effective_model_horizon in ("30", "60") and effective_model_horizon in horizon_models:
+            step_min = int(effective_model_horizon)
+            sel_model = horizon_models[effective_model_horizon]
+            w_sel = _get_window_size(sel_model)
+            n_sel_steps = max(1, (steps * NATIVE_INTERVAL_MINUTES) // step_min)
+            sel_window = obs_scaled[:, -w_sel:].copy()
+            stride_steps = max(1, step_min // NATIVE_INTERVAL_MINUTES)
+            for s_i in range(n_sel_steps):
+                lead_min = (s_i + 1) * step_min
+                pred_scaled = np.asarray(sel_model.predict(sel_window), dtype=np.float64).ravel() + bias
+                shift = min(stride_steps, w_sel)
+                if shift < w_sel:
+                    sel_window[:, :-shift] = sel_window[:, shift:]
+                sel_window[:, -shift:] = pred_scaled[:, None]
+                pred_k = np.clip(pred_scaled * scaler["std"] + scaler["mean"], 180.0, 320.0)
+                c_idx = _classify_grid(pred_k, CLOUD_BINS)
+                r_idx = _classify_grid(pred_k, RISK_BINS)
+                horizons_min.append(lead_min)
+                times.append((origin_dt + timedelta(minutes=lead_min)).isoformat(timespec="minutes"))
+                frame_sources.append("himawari_ai")
+                tbb_frames.append([round(float(v), 2) for v in pred_k])
+                cloud_frames.append(c_idx.tolist())
+                risk_frames.append(r_idx.tolist())
+                summaries.append(_summarize_frame(pred_k, c_idx, r_idx))
         else:
-            pred_scaled = pred_10_scaled
+            model_10 = horizon_models["10"]
+            w10 = _get_window_size(model_10)
+            rollout_window = obs_scaled[:, -w10:].copy()
+            for step_idx in range(steps):
+                lead_min = (step_idx + 1) * NATIVE_INTERVAL_MINUTES
+                lead_key = str(lead_min)
+                step_bias_val = float(step_bias[step_idx]) if step_idx < len(step_bias) else 0.0
 
-        pred_k = np.clip(pred_scaled * scaler["std"] + scaler["mean"], 180.0, 320.0)
-        c_idx = _classify_grid(pred_k, CLOUD_BINS)
-        r_idx = _classify_grid(pred_k, RISK_BINS)
+                pred_10_scaled = np.asarray(model_10.predict(rollout_window), dtype=np.float64).ravel()
+                pred_10_scaled = pred_10_scaled + bias + step_bias_val
+                rollout_window[:, :-1] = rollout_window[:, 1:]
+                rollout_window[:, -1] = pred_10_scaled
 
-        horizons_min.append(lead_min)
-        times.append((origin_dt + timedelta(minutes=lead_min)).isoformat(timespec="minutes"))
-        frame_sources.append("himawari_ai")
-        tbb_frames.append([round(float(v), 2) for v in pred_k])
-        cloud_frames.append(c_idx.tolist())
-        risk_frames.append(r_idx.tolist())
-        summaries.append(_summarize_frame(pred_k, c_idx, r_idx))
+                if effective_model_horizon == "auto" and lead_key in horizon_models and lead_key != "10":
+                    direct_model = horizon_models[lead_key]
+                    w_dir = _get_window_size(direct_model)
+                    pred_scaled = np.asarray(
+                        direct_model.predict(obs_scaled[:, -w_dir:]), dtype=np.float64
+                    ).ravel()
+                else:
+                    pred_scaled = pred_10_scaled
 
-    # Optional 6..72h hourly extension via Open-Meteo (with offline diurnal fallback)
-    if horizon_hours is not None and horizon_hours > 6:
+                pred_k = np.clip(pred_scaled * scaler["std"] + scaler["mean"], 180.0, 320.0)
+                c_idx = _classify_grid(pred_k, CLOUD_BINS)
+                r_idx = _classify_grid(pred_k, RISK_BINS)
+
+                horizons_min.append(lead_min)
+                times.append((origin_dt + timedelta(minutes=lead_min)).isoformat(timespec="minutes"))
+                frame_sources.append("himawari_ai")
+                tbb_frames.append([round(float(v), 2) for v in pred_k])
+                cloud_frames.append(c_idx.tolist())
+                risk_frames.append(r_idx.tolist())
+                summaries.append(_summarize_frame(pred_k, c_idx, r_idx))
+
+    # Open-Meteo extension: 6..72h in hybrid mode, or 1..72h in open_meteo-only mode
+    ext_start_hr = 1 if source_mode == "open_meteo" else 7
+    ext_end_hr = (horizon_hours or 72) if source_mode == "open_meteo" else (horizon_hours or 0)
+    if source_mode != "model" and ext_end_hr >= ext_start_hr:
         om_points = _fetch_open_meteo_bandung_hourly()
         last_himawari_flat = np.asarray(tbb_frames[-1], dtype=np.float64)
-        for hr in range(7, horizon_hours + 1):
+        for hr in range(ext_start_hr, ext_end_hr + 1):
             lead_min = hr * 60
             target_dt = origin_dt + timedelta(minutes=lead_min)
             om_grid = _open_meteo_hour_to_grid(om_points, target_dt, rows, cols, bbox) if om_points else None
@@ -872,7 +955,6 @@ def run_forecast(
                 ext_flat = om_grid
                 src_tag = "open_meteo"
             else:
-                # Offline diurnal cycle fallback anchored to Bandung mean
                 diurnal = 12.0 * np.cos((target_dt.hour - 14) * np.pi / 12.0)
                 ext_flat = np.clip(scaler["mean"] + diurnal + (last_himawari_flat - np.mean(last_himawari_flat)) * 0.35, 195.0, 300.0)
                 src_tag = "open_meteo_fallback"
@@ -898,6 +980,9 @@ def run_forecast(
         "model": model_name,
         "window_size": max_window,
         "direct_horizons": direct_horizons,
+        "available_model_horizons": [str(h) for h in direct_horizons],
+        "model_horizon": effective_model_horizon,
+        "source_mode": source_mode,
         "eval_summary": EVAL_SUMMARIES.get(model_name),
         "data_mode": data_mode,
         "dummy_source_time": dummy_source_time,

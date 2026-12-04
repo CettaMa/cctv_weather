@@ -38,13 +38,16 @@
     data: null,
     road: null,
     mode: "terkunci",
+    trafficSource: "hybrid",
     hTraffic: 0,
     hWeather: 0,
     heat: { auto: true, min: 0, max: 6000 },   // rentang warna heatmap, kend/jam
     himawari: {
       data: null,
       boundary: null,
-      model: "lightgbm",
+      model: "xgboost",
+      modelHorizon: "auto",
+      sourceMode: "hybrid",
       origin: "realtime",
       mode: "tbb",
       unit: (() => { try { return localStorage.getItem("tenkou-temp-unit") === "K" ? "K" : "C"; } catch (e) { return "C"; } })(),
@@ -149,7 +152,8 @@
 
   // rentang otomatis: arus terkecil dan terbesar dua arah sepanjang horizon dari waktu acuan ini
   function autoRange() {
-    const values = DIRS.flatMap((d) => Array.from({ length: state.meta.h_max + 1 }, (_, h) => trafficAt(d, "flow", h)))
+    const maxIdx = maxHorizonIndex();
+    const values = DIRS.flatMap((d) => Array.from({ length: maxIdx + 1 }, (_, h) => trafficAt(d, "flow", h)))
       .filter((v) => v !== null && !Number.isNaN(v));
     if (!values.length) return;
     const min = Math.floor(Math.min(...values) / HEAT_STEP) * HEAT_STEP;
@@ -726,7 +730,14 @@
       const isOm = srcTier === "open_meteo" || srcTier === "open_meteo_fallback";
       const isDirect = (hw.direct_horizons || []).includes(leadMin);
       const modeTxt = leadMin === 0 ? t("observed") : (isOm ? t("himawariOpenMeteo") : (isDirect ? t("himawariDirect") : t("himawariRollout")));
-      const modelShort = isOm ? "Open-Meteo" : (hw.model === "lightgbm" ? "LightGBM" : hw.model === "gradient_boosting" ? "GBDT" : "ANN");
+      const modelMap = {
+        lightgbm: "LightGBM",
+        xgboost: "XGBoost",
+        catboost: "CatBoost",
+        gradient_boosting: "GBDT",
+        ann: "ANN",
+      };
+      const modelShort = isOm ? "Open-Meteo" : (modelMap[hw.model] || hw.model);
       const leadLbl = leadMin >= 120 ? `+${Math.round(leadMin / 60)} ${t("hoursUnit")}` : `+${leadMin} ${t("minutes")}`;
       const altSub = tbb === null ? "-" : (state.himawari.unit === "C" ? `${fmt1(tbb)} K` : `${fmt1(tbb - 273.15)} °C`);
       return [
@@ -880,7 +891,7 @@
 
   async function loadOrigin(iso) {
     try {
-      state.data = await getJson(`/api/buahbatu/forecast?asal=${encodeURIComponent(iso)}&horizon_hours=72`);
+      state.data = await getJson(`/api/buahbatu/forecast?asal=${encodeURIComponent(iso)}&horizon_hours=1&traffic_source=${encodeURIComponent(state.trafficSource)}`);
     } catch (err) {
       fail("failLoad", err);
       return;
@@ -954,6 +965,22 @@
       state.himawari.model = e.target.value;
       loadHimawari();
     });
+    document.querySelectorAll("[data-tsrc]").forEach((b) => b.addEventListener("click", () => {
+      state.trafficSource = b.dataset.tsrc;
+      document.querySelectorAll("[data-tsrc]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.tsrc === state.trafficSource)));
+      loadOrigin($("#bbfOrigin").value || "realtime");
+    }));
+    document.querySelectorAll("[data-hmhor]").forEach((b) => b.addEventListener("click", () => {
+      if (b.disabled) return;
+      state.himawari.modelHorizon = b.dataset.hmhor;
+      document.querySelectorAll("[data-hmhor]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.hmhor === state.himawari.modelHorizon)));
+      loadHimawari();
+    }));
+    document.querySelectorAll("[data-hsrc]").forEach((b) => b.addEventListener("click", () => {
+      state.himawari.sourceMode = b.dataset.hsrc;
+      document.querySelectorAll("[data-hsrc]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.hsrc === state.himawari.sourceMode)));
+      loadHimawari();
+    }));
     const hOrigin = $("#bbfHimawariOrigin");
     if (hOrigin) hOrigin.addEventListener("change", (e) => {
       state.himawari.origin = e.target.value;
@@ -996,10 +1023,23 @@
 
   async function loadHimawari() {
     try {
-      const qs = new URLSearchParams({ model: state.himawari.model, horizon_hours: "72" });
+      const qs = new URLSearchParams({
+        model: state.himawari.model,
+        horizon_hours: "1",
+        model_horizon: state.himawari.modelHorizon,
+        source_mode: state.himawari.sourceMode,
+      });
       if (state.himawari.origin) qs.set("origin", state.himawari.origin);
       const data = await getJson(`/api/weather/himawari/forecast?${qs.toString()}`);
       state.himawari.data = data;
+      const avail = data.available_model_horizons || ["10"];
+      document.querySelectorAll("[data-hmhor]").forEach((x) => {
+        const mh = x.dataset.hmhor;
+        const ok = mh === "auto" || avail.includes(mh);
+        x.disabled = !ok || state.himawari.sourceMode === "open_meteo";
+        x.style.opacity = x.disabled ? "0.45" : "1";
+        x.setAttribute("aria-pressed", String(mh === (data.model_horizon || state.himawari.modelHorizon)));
+      });
       if (data.selected_origin) state.himawari.origin = data.selected_origin;
       if (!state.himawari.boundary) {
         try { state.himawari.boundary = await getJson("/api/weather/himawari/boundary"); } catch (e) { /* opsional */ }
@@ -1043,7 +1083,7 @@
       return;
     }
     $("#bbfOrigin").innerHTML = originOptions();
-    $("#bbfTraffic").max = $("#bbfWeather").max = state.meta.h_max;
+    $("#bbfTraffic").max = $("#bbfWeather").max = Math.min(12, state.meta.h_max);
     $("#bbfLegendBar").style.background = HEAT_GRADIENT;
     state.maps = { road: makeMap("bbfRoadMap"), rain: makeMap("bbfRainMap") };
     try {
