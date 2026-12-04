@@ -949,6 +949,48 @@ def api_weather_temperature_grid():
     from script_tools.temperature_service import fetch_temperature_grid_data
     return jsonify(fetch_temperature_grid_data())
 
+
+# ==========================================
+# Himawari-9 AI Weather Forecasting
+# ==========================================
+@app.route("/api/weather/himawari/meta")
+def api_weather_himawari_meta():
+    """Metadata about Himawari-9 AI models, NetCDF availability, and scaler status."""
+    from weather.himawari.service import get_meta
+    return jsonify(get_meta())
+
+
+@app.route("/api/weather/himawari/forecast")
+def api_weather_himawari_forecast():
+    """Run Himawari-9 tbb_13 forecast (+10..+360 min) with cloud and risk classification."""
+    from weather.himawari.service import DEFAULT_MODEL, MAX_ROLLOUT_STEPS, run_forecast
+    model_name = (request.args.get("model") or DEFAULT_MODEL).strip()
+    origin = (request.args.get("origin") or "").strip() or None
+    steps_raw = request.args.get("steps")
+    steps = MAX_ROLLOUT_STEPS
+    if steps_raw is not None and steps_raw.strip():
+        try:
+            steps = int(steps_raw)
+        except ValueError:
+            return jsonify({"status": "error", "reason": f"steps tidak valid: {steps_raw}"}), 400
+    force_refresh = request.args.get("refresh") == "1"
+    try:
+        return jsonify(run_forecast(model_name=model_name, origin=origin, steps=steps, force_refresh=force_refresh))
+    except ValueError as exc:
+        return jsonify({"status": "error", "reason": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"status": "error", "reason": str(exc)}), 500
+
+
+@app.route("/api/weather/himawari/boundary")
+def api_weather_himawari_boundary():
+    """Kota Bandung administrative boundary GeoJSON for the Himawari-9 overlay."""
+    from weather.himawari.service import load_bandung_boundary
+    boundary = load_bandung_boundary()
+    if boundary is None:
+        return jsonify({"status": "unavailable", "reason": "KotaBandung.geojson tidak ditemukan"}), 404
+    return jsonify(boundary)
+
 @app.route("/api/buahbatu/forecast/meta")
 def api_buahbatu_forecast_meta():
     """Camera info, available replay origins, capacity, and per-horizon error for the Buah Batu forecast panel."""

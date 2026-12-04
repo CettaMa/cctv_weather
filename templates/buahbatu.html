@@ -113,10 +113,44 @@
         </div>
         <div class="bbf-map" id="bbfRainMap" role="img" aria-label="Minimap hujan di sekitar kamera" data-i18n-aria="rainMapAria"></div>
         <div class="bbf-heat">
-          <div class="bbf-strong" data-i18n="rainRadius">Hujan (radius 1 km)</div>
-          <div class="bbf-rain-scale"></div>
-          <div class="bbf-legend-ticks" id="bbfRainTicks"></div>
-          <div class="bbf-hint" data-i18n="rainHint">Garis putus-putus berarti tidak hujan. Nilainya satu titik, bukan peta sebaran.</div>
+          <div class="bbf-box-head">
+            <span class="bbf-strong" data-i18n="himawariHead">Prediksi Himawari-9 (tbb_13)</span>
+            <div class="bbf-seg" role="group" aria-label="Mode visual Himawari-9">
+              <button type="button" data-hmode="tbb" aria-pressed="true" data-i18n="himawariModeTbb">TBB (K)</button>
+              <button type="button" data-hmode="cloud" aria-pressed="false" data-i18n="himawariModeCloud">Awan</button>
+              <button type="button" data-hmode="risk" aria-pressed="false" data-i18n="himawariModeRisk">Risiko</button>
+            </div>
+          </div>
+          <div class="bbf-row">
+            <label class="bbf-num"><span data-i18n="himawariModelLabel">Model AI</span>
+              <select id="bbfHimawariModel">
+                <option value="lightgbm" selected>LightGBM (+10/30/60m)</option>
+                <option value="gradient_boosting">Gradient Boosting (23 lag)</option>
+                <option value="ann">ANN MLP (10 lag)</option>
+              </select>
+            </label>
+            <label class="bbf-num"><span data-i18n="himawariOriginLabel">Waktu Acuan</span>
+              <select id="bbfHimawariOrigin"></select>
+            </label>
+          </div>
+          <div id="bbfHimawariColorWrap">
+            <div class="bbf-box-head">
+              <span class="bbf-hint" data-i18n="himawariColorRange">Rentang warna (K)</span>
+              <button type="button" class="bbf-btn bbf-toggle" id="bbfHimawariAuto" aria-pressed="true" data-i18n="himawariAutoRange">Otomatis</button>
+            </div>
+            <div class="bbf-row">
+              <label class="bbf-num"><span>Min</span> <input type="range" id="bbfHimawariMin" min="180" max="295" step="1" value="195"></label>
+              <label class="bbf-num"><span>Max</span> <input type="range" id="bbfHimawariMax" min="185" max="315" step="1" value="290"></label>
+            </div>
+          </div>
+          <div class="bbf-row">
+            <label class="bbf-num"><span data-i18n="himawariOpacity">Opasitas</span> <input type="range" id="bbfHimawariOpacity" min="20" max="100" step="5" value="72"></label>
+          </div>
+          <div class="bbf-legend">
+            <div class="bbf-legend-bar" id="bbfHimawariLegendBar"></div>
+            <div class="bbf-legend-ticks" id="bbfRainTicks"></div>
+          </div>
+          <div class="bbf-hint" data-i18n="himawariHint">Peta &amp; grafik cuaca memakai prediksi satelit Himawari-9 AI yang disinkronkan dengan slider Cuaca (+0..+360 mnt).</div>
           <div class="bbf-hint bbf-cam-key" data-i18n="otherCams">CCTV lain. Arahkan kursor atau ketuk titik untuk melihat namanya.</div>
         </div>
         <div class="bbf-grid" id="bbfWeatherCards"></div>
@@ -134,9 +168,9 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
   <script src="{{ url_for('static', filename='i18n.js', v='1') }}"></script>
-  <script src="{{ url_for('static', filename='i18n_ramalan.js', v='2') }}"></script>
+  <script src="{{ url_for('static', filename='i18n_ramalan.js', v='3') }}"></script>
   <script>I18n.init();</script>
   <script src="{{ url_for('static', filename='buahbatu_live.js', v='2') }}"></script>
-  <script src="{{ url_for('static', filename='buahbatu_forecast.js', v='7') }}"></script>
+  <script src="{{ url_for('static', filename='buahbatu_forecast.js', v='8') }}"></script>
 </body>
 </html>

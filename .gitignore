@@ -38,3 +38,8 @@ roi_packages/
 
 # Arsip cadangan data dan program
 *.zip
+
+# Himawari
+/himawari_AI
+weather/himawari/data/*.nc
+weather/himawari/data/**/*.nc

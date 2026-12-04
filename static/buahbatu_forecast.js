@@ -41,6 +41,19 @@
     hTraffic: 0,
     hWeather: 0,
     heat: { auto: true, min: 0, max: 6000 },   // rentang warna heatmap, kend/jam
+    himawari: {
+      data: null,
+      boundary: null,
+      model: "lightgbm",
+      origin: "",
+      mode: "tbb",
+      autoRange: true,
+      minK: 195,
+      maxK: 290,
+      opacity: 0.72,
+      maskCanvas: null,
+      maskKey: "",
+    },
     maps: { road: null, rain: null },   // { map, tiles, layer }
     charts: { traffic: null, rain: null },
   };
@@ -236,9 +249,213 @@
     }).bindTooltip(t("camera")).addTo(target.layer);
   }
 
+  // ---------------------------------------------------------------- himawari helpers
+  const HIMAWARI_RAMP = [
+    [0.00, [48, 18, 59]],
+    [0.20, [40, 127, 238]],
+    [0.42, [34, 211, 238]],
+    [0.62, [163, 230, 53]],
+    [0.82, [251, 146, 60]],
+    [1.00, [185, 28, 28]],
+  ];
+  const HIMAWARI_GRADIENT = "linear-gradient(90deg,#30123B 0%,#287FEE 20%,#22D3EE 42%,#A3E635 62%,#FB923C 82%,#B91C1C 100%)";
+
+  function himawariIndex(h) {
+    const hw = state.himawari.data;
+    if (!hw || !hw.tbb_frames || !hw.tbb_frames.length) return 0;
+    const mins = h * state.meta.langkah_menit;
+    return Math.min(hw.tbb_frames.length - 1, Math.max(0, Math.round(mins / 10)));
+  }
+
+  function sampleHimawariPoint(frameIdx, lat, lng) {
+    const hw = state.himawari.data;
+    if (!hw || !hw.tbb_frames || !hw.tbb_frames[frameIdx]) return null;
+    const rows = hw.rows, cols = hw.cols, bb = hw.bbox;
+    const gy = Math.max(0, Math.min(rows - 1, ((bb.north - lat) / Math.max(1e-6, bb.north - bb.south)) * (rows - 1)));
+    const gx = Math.max(0, Math.min(cols - 1, ((lng - bb.west) / Math.max(1e-6, bb.east - bb.west)) * (cols - 1)));
+    const r0 = Math.floor(gy), r1 = Math.min(rows - 1, r0 + 1), fy = gy - r0;
+    const c0 = Math.floor(gx), c1 = Math.min(cols - 1, c0 + 1), fx = gx - c0;
+    const vals = hw.tbb_frames[frameIdx];
+    const v00 = vals[r0 * cols + c0], v01 = vals[r0 * cols + c1];
+    const v10 = vals[r1 * cols + c0], v11 = vals[r1 * cols + c1];
+    return (v00 * (1 - fx) + v01 * fx) * (1 - fy) + (v10 * (1 - fx) + v11 * fx) * fy;
+  }
+
+  function _hexToRgb(hex) {
+    const c = hex.replace("#", "");
+    return [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16)];
+  }
+
+  function _mercatorY(lat) {
+    return Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+  }
+
+  function _sampleRamp(t) {
+    const cl = Math.max(0, Math.min(1, t));
+    for (let i = 0; i < HIMAWARI_RAMP.length - 1; i++) {
+      const [t0, c0] = HIMAWARI_RAMP[i], [t1, c1] = HIMAWARI_RAMP[i + 1];
+      if (cl <= t1 || i === HIMAWARI_RAMP.length - 2) {
+        const u = t1 === t0 ? 0 : (cl - t0) / (t1 - t0);
+        return [
+          Math.round(c0[0] + (c1[0] - c0[0]) * u),
+          Math.round(c0[1] + (c1[1] - c0[1]) * u),
+          Math.round(c0[2] + (c1[2] - c0[2]) * u),
+        ];
+      }
+    }
+    return HIMAWARI_RAMP[HIMAWARI_RAMP.length - 1][1];
+  }
+
+  function _classifyKelvin(val, bins) {
+    for (let i = 0; i < bins.length; i++) {
+      if (val < bins[i]) return i;
+    }
+    return bins.length;
+  }
+
+  function _himawariRange(frameIdx) {
+    const hw = state.himawari.data;
+    if (state.himawari.autoRange && hw && hw.summaries && hw.summaries[frameIdx]) {
+      const s = hw.summaries[frameIdx];
+      const lo = Math.max(180, Math.floor(s.min_tbb_k - 1));
+      const hi = Math.min(315, Math.max(lo + 2, Math.ceil(s.max_tbb_k + 1)));
+      return [lo, hi];
+    }
+    return [state.himawari.minK, Math.max(state.himawari.minK + 2, state.himawari.maxK)];
+  }
+
+  function _getHimawariMask(width, height, bounds) {
+    const south = bounds[0][0], west = bounds[0][1];
+    const north = bounds[1][0], east = bounds[1][1];
+    const bnd = state.himawari.boundary;
+    const key = `${width}x${height}|${south.toFixed(5)},${west.toFixed(5)},${north.toFixed(5)},${east.toFixed(5)}|${bnd ? "geo" : "none"}`;
+    if (state.himawari.maskCanvas && state.himawari.maskKey === key) return state.himawari.maskCanvas;
+
+    const mask = document.createElement("canvas");
+    mask.width = width;
+    mask.height = height;
+    const mctx = mask.getContext("2d");
+    const yNorth = _mercatorY(north), ySouth = _mercatorY(south);
+    const project = (lng, lat) => [
+      ((lng - west) / (east - west)) * width,
+      ((yNorth - _mercatorY(lat)) / (yNorth - ySouth)) * height,
+    ];
+
+    if (bnd && (bnd.features || []).length) {
+      mctx.filter = "blur(3.5px)";
+      mctx.fillStyle = "#ffffff";
+      const drawRings = (rings) => {
+        mctx.beginPath();
+        rings.forEach((ring) => {
+          ring.forEach((pt, idx) => {
+            const [px, py] = project(pt[0], pt[1]);
+            if (idx === 0) mctx.moveTo(px, py);
+            else mctx.lineTo(px, py);
+          });
+          mctx.closePath();
+        });
+        mctx.fill("evenodd");
+      };
+      bnd.features.forEach((feat) => {
+        const g = feat && feat.geometry;
+        if (!g) return;
+        if (g.type === "Polygon") drawRings(g.coordinates);
+        else if (g.type === "MultiPolygon") g.coordinates.forEach(drawRings);
+      });
+      mctx.filter = "none";
+    } else {
+      const grad = mctx.createRadialGradient(width / 2, height / 2, Math.min(width, height) * 0.25, width / 2, height / 2, Math.max(width, height) * 0.5);
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      mctx.fillStyle = grad;
+      mctx.fillRect(0, 0, width, height);
+    }
+
+    state.himawari.maskCanvas = mask;
+    state.himawari.maskKey = key;
+    return mask;
+  }
+
+  function buildHimawariOverlayUrl(frameIdx) {
+    const hw = state.himawari.data;
+    const tbbVals = hw.tbb_frames[frameIdx];
+    const rows = hw.rows, cols = hw.cols, step = hw.step_deg, bb = hw.bbox;
+    const bounds = [[bb.south - step / 2, bb.west - step / 2], [bb.north + step / 2, bb.east + step / 2]];
+    const W = 480, H = 320;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(W, H);
+
+    const cloudPalette = (hw.cloud_colors || []).map(_hexToRgb);
+    const riskPalette = (hw.risk_colors || []).map(_hexToRgb);
+    const cloudBins = hw.cloud_bins || [220, 260];
+    const riskBins = hw.risk_bins || [240, 265];
+    const [rangeMin, rangeMax] = _himawariRange(frameIdx);
+    const yNorth = _mercatorY(bounds[1][0]), ySouth = _mercatorY(bounds[0][0]);
+
+    for (let py = 0; py < H; py++) {
+      const mercY = yNorth - (py / (H - 1)) * (yNorth - ySouth);
+      const lat = (2 * Math.atan(Math.exp(mercY)) - Math.PI / 2) * (180 / Math.PI);
+      const gy = Math.max(0, Math.min(rows - 1, ((bb.north - lat) / Math.max(1e-6, bb.north - bb.south)) * (rows - 1)));
+      const r0 = Math.floor(gy), r1 = Math.min(rows - 1, r0 + 1), fy = gy - r0;
+
+      for (let px = 0; px < W; px++) {
+        const lon = bounds[0][1] + (px / (W - 1)) * (bounds[1][1] - bounds[0][1]);
+        const gx = Math.max(0, Math.min(cols - 1, ((lon - bb.west) / Math.max(1e-6, bb.east - bb.west)) * (cols - 1)));
+        const c0 = Math.floor(gx), c1 = Math.min(cols - 1, c0 + 1), fx = gx - c0;
+
+        const v00 = tbbVals[r0 * cols + c0], v01 = tbbVals[r0 * cols + c1];
+        const v10 = tbbVals[r1 * cols + c0], v11 = tbbVals[r1 * cols + c1];
+        const tbb = (v00 * (1 - fx) + v01 * fx) * (1 - fy) + (v10 * (1 - fx) + v11 * fx) * fy;
+
+        let rgb;
+        if (state.himawari.mode === "cloud") {
+          rgb = cloudPalette[_classifyKelvin(tbb, cloudBins)] || [106, 114, 125];
+        } else if (state.himawari.mode === "risk") {
+          rgb = riskPalette[_classifyKelvin(tbb, riskBins)] || [33, 124, 0];
+        } else {
+          rgb = _sampleRamp((tbb - rangeMin) / Math.max(1, rangeMax - rangeMin));
+        }
+
+        const o = (py * W + px) * 4;
+        img.data[o] = rgb[0];
+        img.data[o + 1] = rgb[1];
+        img.data[o + 2] = rgb[2];
+        img.data[o + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(_getHimawariMask(W, H, bounds), 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    return canvas.toDataURL("image/png");
+  }
+
   function renderRain() {
     const target = state.maps.rain;
     target.layer.clearLayers();
+    const hw = state.himawari.data;
+    if (hw && hw.tbb_frames && hw.tbb_frames.length) {
+      const fIdx = himawariIndex(state.hWeather);
+      const step = hw.step_deg, bb = hw.bbox;
+      const bounds = [[bb.south - step / 2, bb.west - step / 2], [bb.north + step / 2, bb.east + step / 2]];
+      L.imageOverlay(buildHimawariOverlayUrl(fIdx), bounds, {
+        opacity: state.himawari.opacity,
+        interactive: false,
+      }).addTo(target.layer);
+      if (state.himawari.boundary) {
+        L.geoJSON(state.himawari.boundary, {
+          interactive: false,
+          style: { color: "rgba(224, 242, 254, 0.42)", weight: 1.0, lineJoin: "round", lineCap: "round", smoothFactor: 1.5, fillOpacity: 0 },
+        }).addTo(target.layer);
+      }
+      addCamera(target);
+      return;
+    }
+
     const rain = seriAt("hujan", state.hWeather);
     if (rain !== null) {
       const wet = rain >= 0.1;
@@ -287,9 +504,15 @@
   // pas-kan minimap ke badan jalan atau ke seluruh area cuaca
   function focusMap(name) {
     const { map } = state.maps[name];
-    const bounds = name === "road" && state.road
-      ? L.latLngBounds(state.road.ruas.flatMap((r) => r.koordinat))
-      : cameraPoint().toBounds(RAIN_RADIUS_M * 2);
+    let bounds;
+    if (name === "road" && state.road) {
+      bounds = L.latLngBounds(state.road.ruas.flatMap((r) => r.koordinat));
+    } else if (name === "rain" && state.himawari.data) {
+      const bb = state.himawari.data.bbox;
+      bounds = L.latLngBounds([bb.south, bb.west], [bb.north, bb.east]);
+    } else {
+      bounds = cameraPoint().toBounds(RAIN_RADIUS_M * 2);
+    }
     map.invalidateSize();
     map.fitBounds(bounds, { padding: [16, 16], animate: false });
   }
@@ -337,16 +560,48 @@
       plugins: [markerPlugin(() => state.hTraffic)],
     });
 
-    state.charts.rain = new Chart($("#bbfRainChart"), {
-      type: "bar",
-      data: { labels, datasets: [{ label: t("rainSeries"), data: Array.from({ length: H + 1 }, (_, h) => seriAt("hujan", h)), backgroundColor: "#2563eb", borderRadius: 1, barPercentage: 1, categoryPercentage: 0.9 }] },
-      options: {
-        ...common,
-        scales: { ...common.scales, y: { ...common.scales.y, suggestedMax: 1 } },
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${t("rain")}: ${fmt1(c.parsed.y)} ${t("rainUnit")}` } } },
-      },
-      plugins: [markerPlugin(() => state.hWeather)],
-    });
+    if (state.himawari.data) {
+      const hwLabels = Array.from({ length: H + 1 }, (_, h) => `+${h * state.meta.langkah_menit} ${t("minutes")}`);
+      state.charts.rain = new Chart($("#bbfRainChart"), {
+        type: "line",
+        data: {
+          labels: hwLabels,
+          datasets: [{
+            label: t("himawariTbbSeries"),
+            data: Array.from({ length: H + 1 }, (_, h) => {
+              const v = sampleHimawariPoint(himawariIndex(h), state.meta.kamera.lat, state.meta.kamera.lon);
+              return v === null ? null : Number(v.toFixed(2));
+            }),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.18)",
+            borderWidth: 2,
+            pointRadius: 0,
+            fill: true,
+            tension: 0.25,
+          }],
+        },
+        options: {
+          ...common,
+          scales: {
+            ...common.scales,
+            y: { grid: { color: grid }, ticks: { color: text, maxTicksLimit: 4, font: { size: 10 } }, beginAtZero: false },
+          },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${t("himawariTbb")}: ${fmt1(c.parsed.y)} K` } } },
+        },
+        plugins: [markerPlugin(() => state.hWeather)],
+      });
+    } else {
+      state.charts.rain = new Chart($("#bbfRainChart"), {
+        type: "bar",
+        data: { labels, datasets: [{ label: t("rainSeries"), data: Array.from({ length: H + 1 }, (_, h) => seriAt("hujan", h)), backgroundColor: "#2563eb", borderRadius: 1, barPercentage: 1, categoryPercentage: 0.9 }] },
+        options: {
+          ...common,
+          scales: { ...common.scales, y: { ...common.scales.y, suggestedMax: 1 } },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${t("rain")}: ${fmt1(c.parsed.y)} ${t("rainUnit")}` } } },
+        },
+        plugins: [markerPlugin(() => state.hWeather)],
+      });
+    }
   }
 
   // garis vertikal di posisi slider
@@ -405,6 +660,26 @@
   }
 
   function cardsWeather(h) {
+    const hw = state.himawari.data;
+    if (hw && hw.tbb_frames && hw.tbb_frames.length) {
+      const fIdx = himawariIndex(h);
+      const tbb = sampleHimawariPoint(fIdx, state.meta.kamera.lat, state.meta.kamera.lon);
+      const s = (hw.summaries || [])[fIdx];
+      const cIdx = tbb === null ? 1 : _classifyKelvin(tbb, hw.cloud_bins || [220, 260]);
+      const rIdx = tbb === null ? 2 : _classifyKelvin(tbb, hw.risk_bins || [240, 265]);
+      const cloudNames = [t("himawariCloudRain"), t("himawariCloudCloudy"), t("himawariCloudDry")];
+      const riskNames = [t("himawariRiskDanger"), t("himawariRiskWatch"), t("himawariRiskSafe")];
+      const leadMin = (hw.horizons_min || [])[fIdx] ?? fIdx * 10;
+      const isDirect = (hw.direct_horizons || []).includes(leadMin);
+      const modeTxt = leadMin === 0 ? t("observed") : (isDirect ? t("himawariDirect") : t("himawariRollout"));
+      const modelShort = hw.model === "lightgbm" ? "LightGBM" : hw.model === "gradient_boosting" ? "GBDT" : "ANN";
+      return [
+        `<div class="bbf-card"><div class="k">${t("himawariTbb")}</div><div class="v">${fmt1(tbb)}<span class="u">K</span></div><div class="s">${tbb === null ? "-" : fmt1(tbb - 273.15)} °C</div></div>`,
+        `<div class="bbf-card"><div class="k">${t("himawariCloudCard")}</div><div class="v">${cloudNames[cIdx]}</div><div class="s">${s ? t("himawariRainPct", { n: s.cloud_pct[0] }) : "-"}</div></div>`,
+        `<div class="bbf-card"><div class="k">${t("himawariRiskCard")}</div><div class="v">${riskNames[rIdx]}</div><div class="s">${s ? t("himawariDangerPct", { n: s.risk_pct[0] }) : "-"}</div></div>`,
+        `<div class="bbf-card"><div class="k">${t("himawariModelCard")}</div><div class="v">${modelShort}</div><div class="s">+${leadMin} ${t("minutes")} · ${modeTxt}</div></div>`,
+      ].join("");
+    }
     const rain = seriAt("hujan", h);
     return [
       `<div class="bbf-card"><div class="k">${t("rain")}</div><div class="v">${fmt1(rain)}<span class="u">${t("rainUnit")}</span></div><div class="s">${rainClass(rain)}</div></div>`,
@@ -431,6 +706,7 @@
     $("#bbfWeatherCards").innerHTML = cardsWeather(state.hWeather);
     Object.values(state.charts).forEach((c) => c && c.update("none"));
     renderHeatControls();
+    renderRainTicks();
     renderLayers();
   }
 
@@ -475,6 +751,33 @@
   }
 
   function renderRainTicks() {
+    const hw = state.himawari.data;
+    const bar = $("#bbfHimawariLegendBar");
+    const colorWrap = $("#bbfHimawariColorWrap");
+    if (hw && hw.tbb_frames && hw.tbb_frames.length) {
+      if (colorWrap) colorWrap.style.display = state.himawari.mode === "tbb" ? "block" : "none";
+      const autoBtn = $("#bbfHimawariAuto");
+      if (autoBtn) autoBtn.setAttribute("aria-pressed", String(state.himawari.autoRange));
+      const fIdx = himawariIndex(state.hWeather);
+      const [lo, hi] = _himawariRange(fIdx);
+      const minEl = $("#bbfHimawariMin"), maxEl = $("#bbfHimawariMax");
+      if (minEl && document.activeElement !== minEl) minEl.value = lo;
+      if (maxEl && document.activeElement !== maxEl) maxEl.value = hi;
+
+      if (state.himawari.mode === "cloud") {
+        if (bar) bar.style.background = "linear-gradient(90deg,#08285B 0%,#08285B 33%,#6A727D 33%,#6A727D 66%,#B89300 66%,#B89300 100%)";
+        $("#bbfRainTicks").innerHTML = [t("himawariCloudRain"), t("himawariCloudCloudy"), t("himawariCloudDry")].map((s) => `<span>${s}</span>`).join("");
+      } else if (state.himawari.mode === "risk") {
+        if (bar) bar.style.background = "linear-gradient(90deg,#9B0000 0%,#9B0000 33%,#B89300 33%,#B89300 66%,#217C00 66%,#217C00 100%)";
+        $("#bbfRainTicks").innerHTML = [t("himawariRiskDanger"), t("himawariRiskWatch"), t("himawariRiskSafe")].map((s) => `<span>${s}</span>`).join("");
+      } else {
+        if (bar) bar.style.background = HIMAWARI_GRADIENT;
+        const mid = Math.round((lo + hi) / 2);
+        $("#bbfRainTicks").innerHTML = [`${lo} K`, `${mid} K`, `${hi} K`].map((s) => `<span>${s}</span>`).join("");
+      }
+      return;
+    }
+    if (bar) bar.style.background = "linear-gradient(90deg, rgba(37, 99, 235, 0.25), rgba(37, 99, 235, 0.85))";
     $("#bbfRainTicks").innerHTML = [(0.1).toLocaleString(I18n.locale), (2.5).toLocaleString(I18n.locale), `≥ ${RAIN_MAX} ${t("rainUnit")}`]
       .map((s) => `<span>${s}</span>`).join("");
   }
@@ -550,6 +853,81 @@
       renderLayers();
     });
     document.querySelectorAll("[data-focus]").forEach((b) => b.addEventListener("click", () => focusMap(b.dataset.focus)));
+
+    document.querySelectorAll("[data-hmode]").forEach((b) => b.addEventListener("click", () => {
+      state.himawari.mode = b.dataset.hmode;
+      document.querySelectorAll("[data-hmode]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.hmode === state.himawari.mode)));
+      renderRainTicks();
+      renderRain();
+    }));
+
+    const hModel = $("#bbfHimawariModel");
+    if (hModel) hModel.addEventListener("change", (e) => {
+      state.himawari.model = e.target.value;
+      loadHimawari();
+    });
+    const hOrigin = $("#bbfHimawariOrigin");
+    if (hOrigin) hOrigin.addEventListener("change", (e) => {
+      state.himawari.origin = e.target.value;
+      loadHimawari();
+    });
+    const hAuto = $("#bbfHimawariAuto");
+    if (hAuto) hAuto.addEventListener("click", () => {
+      state.himawari.autoRange = !state.himawari.autoRange;
+      if (!state.himawari.autoRange) {
+        const [lo, hi] = _himawariRange(himawariIndex(state.hWeather));
+        state.himawari.minK = lo;
+        state.himawari.maxK = hi;
+      }
+      renderRainTicks();
+      renderRain();
+    });
+    const hMin = $("#bbfHimawariMin"), hMax = $("#bbfHimawariMax");
+    if (hMin) hMin.addEventListener("input", (e) => {
+      state.himawari.autoRange = false;
+      const curMax = hMax ? parseInt(hMax.value, 10) : state.himawari.maxK;
+      state.himawari.minK = Math.min(parseInt(e.target.value, 10) || 180, curMax - 2);
+      state.himawari.maxK = Math.max(curMax, state.himawari.minK + 2);
+      renderRainTicks();
+      renderRain();
+    });
+    if (hMax) hMax.addEventListener("input", (e) => {
+      state.himawari.autoRange = false;
+      const curMin = hMin ? parseInt(hMin.value, 10) : state.himawari.minK;
+      state.himawari.maxK = Math.max(parseInt(e.target.value, 10) || 315, curMin + 2);
+      state.himawari.minK = Math.min(curMin, state.himawari.maxK - 2);
+      renderRainTicks();
+      renderRain();
+    });
+    const hOp = $("#bbfHimawariOpacity");
+    if (hOp) hOp.addEventListener("input", (e) => {
+      state.himawari.opacity = (parseInt(e.target.value, 10) || 72) / 100;
+      renderRain();
+    });
+  }
+
+  async function loadHimawari() {
+    try {
+      const qs = new URLSearchParams({ model: state.himawari.model, steps: "36" });
+      if (state.himawari.origin) qs.set("origin", state.himawari.origin);
+      const data = await getJson(`/api/weather/himawari/forecast?${qs.toString()}`);
+      state.himawari.data = data;
+      if (data.selected_origin) state.himawari.origin = data.selected_origin;
+      if (!state.himawari.boundary) {
+        try { state.himawari.boundary = await getJson("/api/weather/himawari/boundary"); } catch (e) { /* opsional */ }
+      }
+      const sel = $("#bbfHimawariOrigin");
+      if (sel && (data.available_origins || []).length) {
+        sel.innerHTML = data.available_origins.map((o) => `<option value="${o.key}" ${o.key === state.himawari.origin ? "selected" : ""}>${o.label}</option>`).join("");
+      }
+      focusMap("rain");
+      if (state.data) {
+        buildCharts();
+        updateView();
+      }
+    } catch (err) {
+      console.warn("Himawari forecast unavailable on /ramalan/buahbatu:", err);
+    }
   }
 
   function wireTheme() {
@@ -589,7 +967,10 @@
     wire();
     focusMap("road");
     focusMap("rain");
-    await loadOrigin(state.meta.asal_default || state.meta.asal[state.meta.asal.length - 1].t);
+    await Promise.all([
+      loadOrigin(state.meta.asal_default || state.meta.asal[state.meta.asal.length - 1].t),
+      loadHimawari(),
+    ]);
   }
 
   // untuk pengujian
