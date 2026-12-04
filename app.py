@@ -722,6 +722,12 @@ t.start()
 # ==========================================
 # Web Routes
 # ==========================================
+@app.route("/about")
+def about_page():
+    """Project description, participating institutions, and data sources."""
+    return render_template("about.html")
+
+
 @app.route("/ramalan/buahbatu")
 def buahbatu_page():
     """Replay forecast page (traffic + weather, two minimaps, live video) for CCTV Terusan Buah Batu - Jembatan Tol 02."""
@@ -729,7 +735,11 @@ def buahbatu_page():
         live_url = next(
             (m["proxyStream"] for m in markers_global if m["name"].upper() == BUAHBATU_CAMERA_NAME), ""
         )
-    return render_template("buahbatu.html", live_url=live_url)
+        other_cameras = [
+            {"name": m["name"], "lat": m["lat"], "lng": m["lng"]}
+            for m in markers_global if m["name"].upper() != BUAHBATU_CAMERA_NAME
+        ]
+    return render_template("buahbatu.html", live_url=live_url, other_cameras=other_cameras)
 
 
 @app.route("/")
