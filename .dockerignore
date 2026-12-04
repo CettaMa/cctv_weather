@@ -34,3 +34,11 @@ weather/kordon/*
 !weather/kordon/models_ml/
 weather/kordon/models_ml/*
 !weather/kordon/models_ml/lgbm_weather.joblib
+!weather/himawari/
+weather/himawari/*
+!weather/himawari/*.py
+!weather/himawari/scaler_config.json
+!weather/himawari/KotaBandung.geojson
+!weather/himawari/models/
+weather/himawari/models/*
+!weather/himawari/models/*.joblib
