@@ -12,6 +12,7 @@
 
 !script_tools/
 script_tools/**/__pycache__
+script_tools/test_*.py
 
 !csv/
 csv/*
