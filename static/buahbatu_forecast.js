@@ -45,8 +45,9 @@
       data: null,
       boundary: null,
       model: "lightgbm",
-      origin: "",
+      origin: "realtime",
       mode: "tbb",
+      unit: (() => { try { return localStorage.getItem("tenkou-temp-unit") === "K" ? "K" : "C"; } catch (e) { return "C"; } })(),
       autoRange: true,
       minK: 195,
       maxK: 290,
@@ -63,11 +64,31 @@
   const otherCameras = JSON.parse($("#bbfCameras").textContent);
   const fmtInt = (v) => (v === null || v === undefined || Number.isNaN(v) ? "-" : Math.round(v).toLocaleString(I18n.locale));
   const fmt1 = (v) => (v === null || v === undefined || Number.isNaN(v) ? "-" : v.toLocaleString(I18n.locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 }));
+  const fmtTempVal = (k, digits = 1) => {
+    if (k === null || k === undefined || Number.isNaN(k)) return "-";
+    const val = state.himawari.unit === "C" ? (k - 273.15) : k;
+    return val.toLocaleString(I18n.locale, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  };
+  const tempUnitLabel = () => (state.himawari.unit === "C" ? "°C" : "K");
   const cssVar = (name, fallback) => (getComputedStyle(document.documentElement).getPropertyValue(name) || "").trim() || fallback;
+
+  function horizonMinutes(h) {
+    if (state.data && state.data.horizons_min && state.data.horizons_min[h] !== undefined) {
+      return state.data.horizons_min[h];
+    }
+    return h * (state.meta ? state.meta.langkah_menit : 5);
+  }
+
+  function maxHorizonIndex() {
+    if (state.data && state.data.horizons_min && state.data.horizons_min.length) {
+      return state.data.horizons_min.length - 1;
+    }
+    return state.meta ? state.meta.h_max : 72;
+  }
 
   function timeAt(h) {
     const t0 = new Date(state.data.asal);
-    return new Date(t0.getTime() + h * state.meta.langkah_menit * 60000);
+    return new Date(t0.getTime() + horizonMinutes(h) * 60000);
   }
 
   function hhmm(d) {
@@ -82,6 +103,7 @@
   }
 
   function seriAt(key, h) {
+    if (h > (state.meta ? state.meta.h_max : 72)) return null;
     const arr = state.data.seri[key] || [];
     const v = arr[state.data.offset_asal + h];
     return v === undefined ? null : v;
@@ -263,8 +285,19 @@
   function himawariIndex(h) {
     const hw = state.himawari.data;
     if (!hw || !hw.tbb_frames || !hw.tbb_frames.length) return 0;
-    const mins = h * state.meta.langkah_menit;
-    return Math.min(hw.tbb_frames.length - 1, Math.max(0, Math.round(mins / 10)));
+    const mins = horizonMinutes(h);
+    const arr = hw.horizons_min || [];
+    if (!arr.length) return Math.min(hw.tbb_frames.length - 1, Math.max(0, Math.round(mins / 10)));
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < arr.length; i++) {
+      const diff = Math.abs(arr[i] - mins);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
   }
 
   function sampleHimawariPoint(frameIdx, lat, lng) {
@@ -489,7 +522,7 @@
         const poly = L.polygon(roadPolygon(r.koordinat, r.lebar_m * part), {
           stroke: false, fillColor: color, fillOpacity: alpha * heat, interactive: i === 0,
         }).addTo(target.layer);
-        if (i === 0) poly.bindTooltip(`+${state.hTraffic * state.meta.langkah_menit} ${t("minutes")}<br>${rows.join("<br>")}`, { sticky: true });
+        if (i === 0) poly.bindTooltip(`+${horizonMinutes(state.hTraffic)} ${t("minutes")}<br>${rows.join("<br>")}`, { sticky: true });
       });
     });
     addCamera(target);
@@ -524,8 +557,12 @@
 
   function buildCharts() {
     const { grid, text } = chartColors();
-    const H = state.meta.h_max;
-    const labels = Array.from({ length: H + 1 }, (_, h) => hhmm(timeAt(h)));
+    const H = maxHorizonIndex();
+    const labels = Array.from({ length: H + 1 }, (_, h) => {
+      const mins = horizonMinutes(h);
+      const d = timeAt(h);
+      return mins >= 720 ? `${dayLabel(d.toISOString())} ${hhmm(d)}` : hhmm(d);
+    });
     const common = {
       responsive: true, maintainAspectRatio: false, animation: false,
       interaction: { mode: "index", intersect: false },
@@ -561,16 +598,22 @@
     });
 
     if (state.himawari.data) {
-      const hwLabels = Array.from({ length: H + 1 }, (_, h) => `+${h * state.meta.langkah_menit} ${t("minutes")}`);
+      const hwLabels = Array.from({ length: H + 1 }, (_, h) => {
+        const mins = horizonMinutes(h);
+        return mins >= 120 ? `+${Math.round(mins / 60)} ${t("hoursUnit")}` : `+${mins} ${t("minutes")}`;
+      });
+      const uLbl = tempUnitLabel();
       state.charts.rain = new Chart($("#bbfRainChart"), {
         type: "line",
         data: {
           labels: hwLabels,
           datasets: [{
-            label: t("himawariTbbSeries"),
+            label: `${t("himawariTbbSeries")} (${uLbl})`,
             data: Array.from({ length: H + 1 }, (_, h) => {
               const v = sampleHimawariPoint(himawariIndex(h), state.meta.kamera.lat, state.meta.kamera.lon);
-              return v === null ? null : Number(v.toFixed(2));
+              if (v === null) return null;
+              const converted = state.himawari.unit === "C" ? (v - 273.15) : v;
+              return Number(converted.toFixed(2));
             }),
             borderColor: "#38bdf8",
             backgroundColor: "rgba(56, 189, 248, 0.18)",
@@ -586,7 +629,7 @@
             ...common.scales,
             y: { grid: { color: grid }, ticks: { color: text, maxTicksLimit: 4, font: { size: 10 } }, beginAtZero: false },
           },
-          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${t("himawariTbb")}: ${fmt1(c.parsed.y)} K` } } },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${t("himawariTbb")}: ${fmt1(c.parsed.y)} ${uLbl}` } } },
         },
         plugins: [markerPlugin(() => state.hWeather)],
       });
@@ -629,12 +672,15 @@
   function originOptions() {
     const byDay = {};
     state.meta.asal.forEach((o) => { (byDay[dayLabel(o.t)] = byDay[dayLabel(o.t)] || []).push(o); });
-    return Object.entries(byDay).map(([day, list]) =>
+    const rt = `<option value="realtime">${t("realtimeOption")}</option>`;
+    return rt + Object.entries(byDay).map(([day, list]) =>
       `<optgroup label="${day}">${list.map((o) => `<option value="${o.t}">${day} ${hhmm(new Date(o.t))}</option>`).join("")}</optgroup>`
     ).join("");
   }
 
   function cardsTraffic(h) {
+    const isRt = state.data && state.data.data_mode === "realtime_dummy";
+    const tier = (state.data && state.data.source_tiers && state.data.source_tiers[h]) || (h === 0 ? "observed" : "forecast_lgbm");
     const parts = DIRS.map((d) => {
       const pred = trafficAt(d, "flow", h);
       const act = h > 0 ? seriAt(`flow_${d}`, h) : null;
@@ -644,6 +690,12 @@
       if (h > 0 && act !== null && pred !== null) {
         const diff = Math.round(pred - act);
         sub = t("actualDiff", { actual: fmtInt(act), diff: `${diff > 0 ? "+" : ""}${fmtInt(diff)}` });
+      } else if (tier === "historical_3d") {
+        sub = t("trafficHist3d");
+      } else if (tier === "forecast_1d") {
+        sub = t("trafficFcst1d");
+      } else if (h > 0 && isRt) {
+        sub = t("realtimeForecastSub");
       } else if (h > 0) {
         sub = t(seriAt("ulang", h) ? "replayed" : "notRecorded");
       }
@@ -653,9 +705,9 @@
         <div class="bbf-cond ${c.cls}" title="${t("djTitle")}">${c.text} · ${t("dj")} ${dj === null ? "-" : dj.toFixed(2)}</div></div>`;
     });
     const smp = DIRS.map((d) => trafficAt(d, "smp", h));
-    const mae = h > 0 ? state.meta.mae_flow_per_h[h - 1] : null;
+    const mae = (h > 0 && h <= state.meta.mae_flow_per_h.length) ? state.meta.mae_flow_per_h[h - 1] : null;
     parts.push(`<div class="bbf-card"><div class="k">${t("pcuTotal")}</div><div class="v">${fmtInt(smp.every((v) => v !== null) ? smp[0] + smp[1] : null)}<span class="u">${t("pcuUnit")}</span></div><div class="s">${t("bothDirections")}</div></div>`);
-    parts.push(`<div class="bbf-card"><div class="k">${t("typicalError")}</div><div class="v">${h === 0 ? "-" : "±" + fmtInt(mae)}<span class="u">${t("vehUnit")}</span></div><div class="s">${t("maeNote")}</div></div>`);
+    parts.push(`<div class="bbf-card"><div class="k">${t("typicalError")}</div><div class="v">${mae === null ? "-" : "±" + fmtInt(mae)}<span class="u">${mae === null ? "" : t("vehUnit")}</span></div><div class="s">${mae === null ? (tier === "historical_3d" ? t("trafficHist3d") : t("trafficFcst1d")) : t("maeNote")}</div></div>`);
     return parts.join("");
   }
 
@@ -670,14 +722,18 @@
       const cloudNames = [t("himawariCloudRain"), t("himawariCloudCloudy"), t("himawariCloudDry")];
       const riskNames = [t("himawariRiskDanger"), t("himawariRiskWatch"), t("himawariRiskSafe")];
       const leadMin = (hw.horizons_min || [])[fIdx] ?? fIdx * 10;
+      const srcTier = (hw.frame_sources || [])[fIdx] || "himawari_ai";
+      const isOm = srcTier === "open_meteo" || srcTier === "open_meteo_fallback";
       const isDirect = (hw.direct_horizons || []).includes(leadMin);
-      const modeTxt = leadMin === 0 ? t("observed") : (isDirect ? t("himawariDirect") : t("himawariRollout"));
-      const modelShort = hw.model === "lightgbm" ? "LightGBM" : hw.model === "gradient_boosting" ? "GBDT" : "ANN";
+      const modeTxt = leadMin === 0 ? t("observed") : (isOm ? t("himawariOpenMeteo") : (isDirect ? t("himawariDirect") : t("himawariRollout")));
+      const modelShort = isOm ? "Open-Meteo" : (hw.model === "lightgbm" ? "LightGBM" : hw.model === "gradient_boosting" ? "GBDT" : "ANN");
+      const leadLbl = leadMin >= 120 ? `+${Math.round(leadMin / 60)} ${t("hoursUnit")}` : `+${leadMin} ${t("minutes")}`;
+      const altSub = tbb === null ? "-" : (state.himawari.unit === "C" ? `${fmt1(tbb)} K` : `${fmt1(tbb - 273.15)} °C`);
       return [
-        `<div class="bbf-card"><div class="k">${t("himawariTbb")}</div><div class="v">${fmt1(tbb)}<span class="u">K</span></div><div class="s">${tbb === null ? "-" : fmt1(tbb - 273.15)} °C</div></div>`,
+        `<div class="bbf-card"><div class="k">${t("himawariTbb")}</div><div class="v">${fmtTempVal(tbb, 1)}<span class="u">${tempUnitLabel()}</span></div><div class="s">${altSub}</div></div>`,
         `<div class="bbf-card"><div class="k">${t("himawariCloudCard")}</div><div class="v">${cloudNames[cIdx]}</div><div class="s">${s ? t("himawariRainPct", { n: s.cloud_pct[0] }) : "-"}</div></div>`,
         `<div class="bbf-card"><div class="k">${t("himawariRiskCard")}</div><div class="v">${riskNames[rIdx]}</div><div class="s">${s ? t("himawariDangerPct", { n: s.risk_pct[0] }) : "-"}</div></div>`,
-        `<div class="bbf-card"><div class="k">${t("himawariModelCard")}</div><div class="v">${modelShort}</div><div class="s">+${leadMin} ${t("minutes")} · ${modeTxt}</div></div>`,
+        `<div class="bbf-card"><div class="k">${t("himawariModelCard")}</div><div class="v">${modelShort}</div><div class="s">${leadLbl} · ${modeTxt}</div></div>`,
       ].join("");
     }
     const rain = seriAt("hujan", h);
@@ -690,7 +746,11 @@
   }
 
   function sliderText(h) {
-    return `+${h * state.meta.langkah_menit} ${t("minutes")} · ${hhmm(timeAt(h))} WIB`;
+    const mins = horizonMinutes(h);
+    const d = timeAt(h);
+    const lead = mins >= 120 ? `+${Math.floor(mins / 60)} ${t("hoursUnit")}${mins % 60 ? ` ${mins % 60} ${t("minutes")}` : ""}` : `+${mins} ${t("minutes")}`;
+    const dayStr = mins >= 720 ? `${dayLabel(d.toISOString())} ` : "";
+    return `${lead} · ${dayStr}${hhmm(d)} WIB`;
   }
 
   function updateView() {
@@ -712,7 +772,7 @@
 
   function setMode(mode) {
     state.mode = mode;
-    document.querySelectorAll(".bbf-seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+    document.querySelectorAll(".bbf-seg button[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
     const hint = $("#bbfModeHint");
     hint.setAttribute("data-i18n", mode === "terkunci" ? "hintLocked" : "hintFree");
     hint.textContent = t(hint.getAttribute("data-i18n"));
@@ -744,6 +804,16 @@
 
   function renderNote() {
     const { meta, data } = state;
+    if (data && data.data_mode === "realtime_dummy") {
+      const hwSrc = (state.himawari.data && state.himawari.data.dummy_source_time) || "-";
+      const trSrc = data.dummy_source_asal ? `${dayLabel(data.dummy_source_asal)} ${hhmm(new Date(data.dummy_source_asal))} WIB` : "-";
+      $("#bbfNote").textContent = t("realtimeDummyNote", {
+        trafficSrc: trSrc,
+        weatherSrc: hwSrc,
+        point: `${meta.kamera.lat.toFixed(5)}, ${meta.kamera.lon.toFixed(5)}`,
+      });
+      return;
+    }
     $("#bbfNote").textContent = t("note", {
       model: I18n.v(meta.model), split: splitLabel(data.model), source: I18n.v(meta.cuaca_sumber),
       remark: I18n.v(meta.catatan), point: `${meta.kamera.lat.toFixed(5)}, ${meta.kamera.lon.toFixed(5)}`,
@@ -773,7 +843,8 @@
       } else {
         if (bar) bar.style.background = HIMAWARI_GRADIENT;
         const mid = Math.round((lo + hi) / 2);
-        $("#bbfRainTicks").innerHTML = [`${lo} K`, `${mid} K`, `${hi} K`].map((s) => `<span>${s}</span>`).join("");
+        const u = tempUnitLabel();
+        $("#bbfRainTicks").innerHTML = [`${fmtTempVal(lo, 0)} ${u}`, `${fmtTempVal(mid, 0)} ${u}`, `${fmtTempVal(hi, 0)} ${u}`].map((s) => `<span>${s}</span>`).join("");
       }
       return;
     }
@@ -809,14 +880,18 @@
 
   async function loadOrigin(iso) {
     try {
-      state.data = await getJson(`/api/buahbatu/forecast?asal=${encodeURIComponent(iso)}`);
+      state.data = await getJson(`/api/buahbatu/forecast?asal=${encodeURIComponent(iso)}&horizon_hours=72`);
     } catch (err) {
       fail("failLoad", err);
       return;
     }
     $("#bbfFail").hidden = true;
+    const maxIdx = maxHorizonIndex();
+    $("#bbfTraffic").max = $("#bbfWeather").max = maxIdx;
+    if (state.hTraffic > maxIdx) state.hTraffic = maxIdx;
+    if (state.hWeather > maxIdx) state.hWeather = maxIdx;
     if (state.heat.auto) autoRange();
-    $("#bbfOrigin").value = state.data.asal;
+    $("#bbfOrigin").value = iso === "realtime" ? "realtime" : state.data.asal;
     renderNote();
     buildCharts();
     updateView();
@@ -829,7 +904,7 @@
       const i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + parseInt(b.dataset.step, 10)));
       if (i !== sel.selectedIndex) loadOrigin(sel.options[i].value);
     }));
-    document.querySelectorAll(".bbf-seg button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    document.querySelectorAll(".bbf-seg button[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
     $("#bbfTraffic").addEventListener("input", (e) => {
       state.hTraffic = parseInt(e.target.value, 10) || 0;
       if (state.mode === "terkunci") state.hWeather = state.hTraffic;
@@ -860,6 +935,19 @@
       renderRainTicks();
       renderRain();
     }));
+
+    document.querySelectorAll("[data-hunit]").forEach((b) => b.addEventListener("click", () => {
+      state.himawari.unit = b.dataset.hunit;
+      try { localStorage.setItem("tenkou-temp-unit", state.himawari.unit); } catch (e) {}
+      document.querySelectorAll("[data-hunit]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.hunit === state.himawari.unit)));
+      if (state.data) {
+        buildCharts();
+        updateView();
+      } else {
+        renderRainTicks();
+      }
+    }));
+    document.querySelectorAll("[data-hunit]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.hunit === state.himawari.unit)));
 
     const hModel = $("#bbfHimawariModel");
     if (hModel) hModel.addEventListener("change", (e) => {
@@ -908,7 +996,7 @@
 
   async function loadHimawari() {
     try {
-      const qs = new URLSearchParams({ model: state.himawari.model, steps: "36" });
+      const qs = new URLSearchParams({ model: state.himawari.model, horizon_hours: "72" });
       if (state.himawari.origin) qs.set("origin", state.himawari.origin);
       const data = await getJson(`/api/weather/himawari/forecast?${qs.toString()}`);
       state.himawari.data = data;
@@ -968,7 +1056,7 @@
     focusMap("road");
     focusMap("rain");
     await Promise.all([
-      loadOrigin(state.meta.asal_default || state.meta.asal[state.meta.asal.length - 1].t),
+      loadOrigin("realtime"),
       loadHimawari(),
     ]);
   }

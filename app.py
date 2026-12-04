@@ -973,9 +973,16 @@ def api_weather_himawari_forecast():
             steps = int(steps_raw)
         except ValueError:
             return jsonify({"status": "error", "reason": f"steps tidak valid: {steps_raw}"}), 400
+    hh_raw = request.args.get("horizon_hours")
+    horizon_hours = None
+    if hh_raw is not None and hh_raw.strip():
+        try:
+            horizon_hours = int(hh_raw)
+        except ValueError:
+            return jsonify({"status": "error", "reason": f"horizon_hours tidak valid: {hh_raw}"}), 400
     force_refresh = request.args.get("refresh") == "1"
     try:
-        return jsonify(run_forecast(model_name=model_name, origin=origin, steps=steps, force_refresh=force_refresh))
+        return jsonify(run_forecast(model_name=model_name, origin=origin, steps=steps, horizon_hours=horizon_hours, force_refresh=force_refresh))
     except ValueError as exc:
         return jsonify({"status": "error", "reason": str(exc)}), 400
     except Exception as exc:
@@ -999,31 +1006,177 @@ def api_buahbatu_forecast_meta():
         return jsonify({"status": "unavailable", "reason": "outputs/buahbatu_forecast.json belum dibuat"}), 404
     meta = {k: v for k, v in data.items() if k not in ("seri", "asal")}
     meta["asal"] = [{"t": a["t"], "model": a["model"]} for a in data["asal"]]
+    meta["realtime_supported"] = True
     meta["status"] = "success"
     return jsonify(meta)
 
 
+def _select_buahbatu_realtime_origin(origins: list, now_wib) -> dict:
+    """Pick the historical Buah Batu origin matching ``now_wib`` weekday & time-of-day."""
+    from datetime import datetime
+    target_min = now_wib.hour * 60 + now_wib.minute
+    target_weekend = now_wib.weekday() >= 5
+    best_score = None
+    best_items = []
+    for item in origins:
+        dt = datetime.fromisoformat(item["t"])
+        diff = abs((dt.hour * 60 + dt.minute) - target_min)
+        circ_diff = min(diff, 1440 - diff)
+        weekend_mismatch = 0 if (dt.weekday() >= 5) == target_weekend else 1
+        score = (weekend_mismatch, circ_diff)
+        if best_score is None or score < best_score:
+            best_score = score
+            best_items = [item]
+        elif score == best_score:
+            best_items.append(item)
+    return best_items[now_wib.day % len(best_items)] if best_items else origins[-1]
+
+
+_BUAHBATU_SEASONAL_CACHE = None
+
+
+def _build_buahbatu_seasonal_profile(data: dict) -> dict:
+    """Compute mean (flow, smp) per (arah, is_weekend, half_hour_slot) from historical seri."""
+    global _BUAHBATU_SEASONAL_CACHE
+    if _BUAHBATU_SEASONAL_CACHE is not None:
+        return _BUAHBATU_SEASONAL_CACHE
+
+    from collections import defaultdict
+    from datetime import datetime, timedelta
+
+    seri = data["seri"]
+    start_dt = datetime.fromisoformat(seri["mulai"])
+    step_min = int(data.get("langkah_menit", 5))
+    n = len(seri["flow_menjauhi"])
+
+    buckets = defaultdict(list)
+    overall = defaultdict(list)
+    for i in range(n):
+        dt = start_dt + timedelta(minutes=i * step_min)
+        is_wknd = 1 if dt.weekday() >= 5 else 0
+        slot = dt.hour * 2 + (1 if dt.minute >= 30 else 0)
+        for arah in ("menjauhi", "mendekati"):
+            for metric in ("flow", "smp"):
+                val = seri[f"{metric}_{arah}"][i]
+                if val is not None:
+                    buckets[(arah, metric, is_wknd, slot)].append(val)
+                    overall[(arah, metric, slot)].append(val)
+
+    profile = {}
+    for arah in ("menjauhi", "mendekati"):
+        for metric in ("flow", "smp"):
+            for is_wknd in (0, 1):
+                for slot in range(48):
+                    vals = buckets.get((arah, metric, is_wknd, slot)) or overall.get((arah, metric, slot)) or [0.0]
+                    profile[(arah, metric, is_wknd, slot)] = float(sum(vals) / len(vals))
+
+    _BUAHBATU_SEASONAL_CACHE = profile
+    return profile
+
+
 @app.route("/api/buahbatu/forecast")
 def api_buahbatu_forecast():
-    """Forecast from one replay origin: traffic per direction (+5..+360 min) and 5-minute weather.
+    """Forecast from one replay origin or ``asal=realtime`` (historical dummy anchored to now).
 
-    Query: asal=<ISO time from /meta> (default: latest origin). Series start 2 hours before the origin.
+    Query:
+      - asal=<ISO time from /meta | realtime> (default: latest origin).
+      - horizon_hours=<int> (optional; e.g. 72 for 0-24h forecasting + 24-72h historical profile).
     """
+    import math
+    from datetime import datetime, timedelta, timezone
     data = load_buahbatu_forecast()
     if data is None:
         return jsonify({"status": "unavailable", "reason": "outputs/buahbatu_forecast.json belum dibuat"}), 404
     origins = data["asal"]
     wanted = request.args.get("asal")
-    item = next((a for a in origins if a["t"] == wanted), None) if wanted else origins[-1]
+    hh_raw = request.args.get("horizon_hours")
+    horizon_hours = None
+    if hh_raw is not None and hh_raw.strip():
+        try:
+            horizon_hours = max(6, min(72, int(hh_raw)))
+        except ValueError:
+            return jsonify({"status": "error", "reason": f"horizon_hours tidak valid: {hh_raw}"}), 400
+
+    is_realtime = wanted == "realtime"
+    if is_realtime:
+        wib = timezone(timedelta(hours=7))
+        now_raw = datetime.now(wib).replace(second=0, microsecond=0)
+        now_wib = now_raw.replace(minute=(now_raw.minute // 5) * 5)
+        item = _select_buahbatu_realtime_origin(origins, now_wib)
+    else:
+        item = next((a for a in origins if a["t"] == wanted), None) if wanted else origins[-1]
     if item is None:
         return jsonify({"status": "error", "reason": f"titik asal tidak ditemukan: {wanted}"}), 400
     seri = data["seri"]
     hist = 24                                  # 2 jam sebelum asal
     lo, hi = item["i"] - hist, item["i"] + data["h_max"] + 1
-    window = {k: v[max(lo, 0):hi] for k, v in seri.items() if isinstance(v, list)}
+    offset_asal = item["i"] - max(lo, 0)
+    window = {k: list(v[max(lo, 0):hi]) for k, v in seri.items() if isinstance(v, list)}
+    asal_dt = now_wib if is_realtime else datetime.fromisoformat(item["t"])
+
+    pred_out = {
+        arah: {metric: list(vals) for metric, vals in m_dict.items()}
+        for arah, m_dict in item["pred"].items()
+    }
+
+    extra_payload = {}
+    if horizon_hours is not None and horizon_hours > 6:
+        profile = _build_buahbatu_seasonal_profile(data)
+        horizons_min = [i * 5 for i in range(data["h_max"] + 1)]
+        source_tiers = ["observed"] + ["forecast_lgbm"] * data["h_max"]
+
+        # Anchor anomaly at 6h end of LightGBM prediction
+        anom_6h = {}
+        dt_6h = asal_dt + timedelta(minutes=360)
+        wk_6h = 1 if dt_6h.weekday() >= 5 else 0
+        slot_6h = dt_6h.hour * 2 + (1 if dt_6h.minute >= 30 else 0)
+        for arah in ("menjauhi", "mendekati"):
+            for metric in ("flow", "smp"):
+                last_p = pred_out[arah][metric][-1]
+                base_6h = profile[(arah, metric, wk_6h, slot_6h)]
+                anom_6h[(arah, metric)] = (float(last_p) - base_6h) if last_p is not None else 0.0
+
+        max_min = horizon_hours * 60
+        for lead_min in range(390, max_min + 1, 30):
+            target_dt = asal_dt + timedelta(minutes=lead_min)
+            is_wknd = 1 if target_dt.weekday() >= 5 else 0
+            slot = target_dt.hour * 2 + (1 if target_dt.minute >= 30 else 0)
+            horizons_min.append(lead_min)
+            if lead_min <= 1440:
+                source_tiers.append("forecast_1d")
+                decay = math.exp(-(lead_min - 360) / 360.0)
+            else:
+                source_tiers.append("historical_3d")
+                decay = 0.0
+            for arah in ("menjauhi", "mendekati"):
+                for metric in ("flow", "smp"):
+                    val = max(0.0, profile[(arah, metric, is_wknd, slot)] + anom_6h[(arah, metric)] * decay)
+                    pred_out[arah][metric].append(round(val))
+
+        extra_payload["horizons_min"] = horizons_min
+        extra_payload["source_tiers"] = source_tiers
+        extra_payload["horizon_hours"] = horizon_hours
+
+    if is_realtime:
+        for k, vals in window.items():
+            for idx in range(offset_asal + 1, len(vals)):
+                vals[idx] = None
+        return jsonify({
+            "status": "success",
+            "asal": asal_dt.isoformat(timespec="seconds"),
+            "data_mode": "realtime_dummy",
+            "dummy_source_asal": item["t"],
+            "model": item["model"],
+            "pred": pred_out,
+            "offset_asal": offset_asal,
+            "langkah_menit": data["langkah_menit"],
+            "seri": window,
+            **extra_payload,
+        })
     return jsonify({
-        "status": "success", "asal": item["t"], "model": item["model"], "pred": item["pred"],
-        "offset_asal": item["i"] - max(lo, 0), "langkah_menit": data["langkah_menit"], "seri": window,
+        "status": "success", "asal": item["t"], "data_mode": "replay", "model": item["model"], "pred": pred_out,
+        "offset_asal": offset_asal, "langkah_menit": data["langkah_menit"], "seri": window,
+        **extra_payload,
     })
 
 

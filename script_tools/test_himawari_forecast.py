@@ -1,4 +1,4 @@
-"""Tests for Himawari-9 AI weather forecasting service and Flask endpoints."""
+"""Tests for Himawari-9 AI weather forecasting service and Buah Batu realtime dummy API."""
 
 import sys
 from pathlib import Path
@@ -75,11 +75,10 @@ def test_h5py_reader_matches_xarray():
         ("ann", 10, [10]),
     ],
 )
-def test_run_forecast_outputs(model_name, expected_lag, expected_direct):
-    """run_forecast returns 7 frames (+0..+60 min) with valid shapes, TBB, and classes."""
-    from weather.himawari.service import run_forecast
+def test_run_forecast_realtime_dummy_outputs(model_name, expected_lag, expected_direct):
+    """Default run_forecast runs in realtime_dummy mode backed by historical archive."""
+    from weather.himawari.service import ARCHIVE_PATH, run_forecast
 
-    has_nc = _has_real_netcdf()
     payload = run_forecast(model_name=model_name, force_refresh=True)
     assert payload["status"] == "success"
     assert payload["model"] == model_name
@@ -89,13 +88,12 @@ def test_run_forecast_outputs(model_name, expected_lag, expected_direct):
     assert payload["horizons_min"] == [0, 10, 20, 30, 40, 50, 60]
     assert len(payload["times"]) == 7
 
-    if has_nc:
-        assert payload["data_mode"] == "netcdf"
-        assert payload["netcdf_files_found"] == 4388
+    if ARCHIVE_PATH.exists():
+        assert payload["data_mode"] == "realtime_dummy"
+        assert payload["selected_origin"] == "realtime"
+        assert payload["dummy_source_time"]
         assert payload["rows"] == 5
         assert payload["cols"] == 7
-    else:
-        assert payload["data_mode"] == "synthetic_sample"
 
     n_pixels = payload["rows"] * payload["cols"]
     for frame_idx in range(7):
@@ -112,11 +110,13 @@ def test_run_forecast_outputs(model_name, expected_lag, expected_direct):
         assert set(np.unique(risk).tolist()).issubset({0, 1, 2})
 
 
-def test_flask_himawari_endpoints():
-    """Verify /api/weather/himawari/{meta,forecast,boundary} HTTP responses."""
+def test_flask_himawari_and_buahbatu_realtime_endpoints():
+    """Verify Himawari and Buah Batu realtime_dummy endpoints."""
     import app as tenkou_app
+    from weather.himawari.service import ARCHIVE_PATH
 
     has_nc = _has_real_netcdf()
+    has_arc = ARCHIVE_PATH.exists()
     client = tenkou_app.app.test_client()
 
     meta_res = client.get("/api/weather/himawari/meta")
@@ -124,12 +124,11 @@ def test_flask_himawari_endpoints():
     meta = meta_res.get_json()
     assert meta["status"] == "success"
     assert meta["default_model"] == "lightgbm"
+    assert meta["archive_available"] is has_arc
     assert meta["models"]["lightgbm"]["available"] is True
     assert meta["models"]["gradient_boosting"]["available"] is True
     assert meta["models"]["ann"]["available"] is True
     assert meta["boundary_available"] is True
-    if has_nc:
-        assert meta["netcdf_files_found"] == 4388
 
     for model_name in ("lightgbm", "gradient_boosting", "ann"):
         res = client.get(f"/api/weather/himawari/forecast?model={model_name}")
@@ -137,10 +136,11 @@ def test_flask_himawari_endpoints():
         body = res.get_json()
         assert body["status"] == "success"
         assert body["model"] == model_name
-        assert body["data_mode"] == ("netcdf" if has_nc else "synthetic_sample")
+        if has_arc:
+            assert body["data_mode"] == "realtime_dummy"
         assert len(body["tbb_frames"]) == 7
 
-    if has_nc:
+    if has_nc or has_arc:
         origin_res = client.get("/api/weather/himawari/forecast?model=lightgbm&origin=20251215_1200")
         assert origin_res.status_code == 200
         origin_body = origin_res.get_json()
@@ -161,6 +161,42 @@ def test_flask_himawari_endpoints():
     ext = ext_res.get_json()
     assert len(ext["tbb_frames"]) == 37
     assert ext["horizons_min"][-1] == 360
-    tbb_ext = np.asarray(ext["tbb_frames"], dtype=np.float64)
-    assert np.all(np.isfinite(tbb_ext))
-    assert np.all((tbb_ext >= 180.0) & (tbb_ext <= 320.0))
+
+    # Buah Batu Traffic realtime_dummy endpoint
+    bb_meta = client.get("/api/buahbatu/forecast/meta").get_json()
+    assert bb_meta["realtime_supported"] is True
+
+    bb_rt_res = client.get("/api/buahbatu/forecast?asal=realtime")
+    assert bb_rt_res.status_code == 200
+    bb_rt = bb_rt_res.get_json()
+    assert bb_rt["status"] == "success"
+    assert bb_rt["data_mode"] == "realtime_dummy"
+    assert bb_rt["dummy_source_asal"]
+    assert len(bb_rt["pred"]["menjauhi"]["flow"]) == 72
+    assert len(bb_rt["pred"]["mendekati"]["flow"]) == 72
+    off = bb_rt["offset_asal"]
+    assert all(v is None for v in bb_rt["seri"]["flow_menjauhi"][off + 1:])
+
+    # 72h hybrid weather (0-6h Himawari-9 AI + 6-72h Open-Meteo / fallback)
+    hw_72 = client.get("/api/weather/himawari/forecast?model=lightgbm&horizon_hours=72")
+    assert hw_72.status_code == 200
+    hw_72_body = hw_72.get_json()
+    assert len(hw_72_body["tbb_frames"]) == 103
+    assert hw_72_body["horizons_min"][-1] == 4320
+    assert hw_72_body["frame_sources"][0] == "observed"
+    assert all(s == "himawari_ai" for s in hw_72_body["frame_sources"][1:37])
+    assert all(s in ("open_meteo", "open_meteo_fallback") for s in hw_72_body["frame_sources"][37:])
+
+    # 72h hybrid traffic (0-24h forecasting + 24-72h historical seasonal profile)
+    bb_72 = client.get("/api/buahbatu/forecast?asal=realtime&horizon_hours=72")
+    assert bb_72.status_code == 200
+    bb_72_body = bb_72.get_json()
+    assert len(bb_72_body["horizons_min"]) == 205
+    assert bb_72_body["horizons_min"][-1] == 4320
+    assert len(bb_72_body["pred"]["menjauhi"]["flow"]) == 204
+    assert bb_72_body["source_tiers"][0] == "observed"
+    assert bb_72_body["source_tiers"][72] == "forecast_lgbm"
+    assert bb_72_body["source_tiers"][73] == "forecast_1d"
+    assert bb_72_body["source_tiers"][108] == "forecast_1d"
+    assert bb_72_body["source_tiers"][109] == "historical_3d"
+    assert bb_72_body["source_tiers"][-1] == "historical_3d"

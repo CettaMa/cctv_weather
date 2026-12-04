@@ -173,3 +173,68 @@ html:lang(ja) body { font-family: 'Public Sans', 'Noto Sans JP', 'Yu Gothic UI',
   .bbf-titles { order: 1; flex-basis: 100%; }
   .bbf-lang { order: 2; }
 }
+
+
+/* Himawari-9 Controls (unslop 4px rhythm & tabular figures) */
+.bbf-himawari-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.bbf-hseg {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-lowest);
+}
+.bbf-hseg button {
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 10px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.bbf-hseg button:last-child {
+  border-right: 0;
+}
+.bbf-hseg button:hover:not([aria-pressed="true"]) {
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.04);
+}
+.bbf-hseg button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #082f49;
+  font-weight: 700;
+}
+html[data-theme="light"] .bbf-hseg button[aria-pressed="true"] {
+  color: #ffffff;
+}
+.bbf-heat select {
+  font-family: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-lowest, #0b1120);
+  color: var(--text-strong, #f8fafc);
+}
+.bbf-heat input[type="range"] {
+  flex: 1;
+  min-width: 90px;
+  accent-color: var(--accent, #38bdf8);
+  cursor: pointer;
+}
+.bbf-legend-ticks {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
