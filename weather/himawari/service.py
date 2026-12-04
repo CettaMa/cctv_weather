@@ -17,8 +17,10 @@ from pathlib import Path
 import re
 import sys
 import threading
+import time
 import types
 from typing import Any, Dict, List, Optional, Tuple
+import urllib.request
 
 import joblib
 import numpy as np
@@ -36,6 +38,7 @@ DATA_DIR = BASE_DIR / "data"
 SCALER_CONFIG_PATH = BASE_DIR / "scaler_config.json"
 SCALER_JOBLIB_PATH = MODELS_DIR / "scaler.joblib"
 BOUNDARY_PATH = BASE_DIR / "KotaBandung.geojson"
+ARCHIVE_PATH = DATA_DIR / "historical_bandung_tbb13.npz"
 
 BANDUNG_BBOX: Dict[str, float] = {
     "south": -7.0,
@@ -86,6 +89,9 @@ _MODEL_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
 _LOADED_MODELS: Dict[Tuple[str, str], Any] = {}
 _FORECAST_CACHE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+_ARCHIVE_CACHE: Optional[Dict[str, Any]] = None
+_OPEN_METEO_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_OPEN_METEO_TTL_SECONDS: int = 900  # 15 minutes
 
 
 # =====================================================================
@@ -444,6 +450,145 @@ def _current_10min_origin() -> datetime:
     return now.replace(minute=(now.minute // NATIVE_INTERVAL_MINUTES) * NATIVE_INTERVAL_MINUTES)
 
 
+def _parse_origin_key_wib(key: str) -> Optional[datetime]:
+    """Parse ``YYYYMMDD_HHMM`` (UTC) into a timezone-aware WIB ``datetime``."""
+    try:
+        dt_utc = datetime.strptime(key, "%Y%m%d_%H%M").replace(tzinfo=timezone.utc)
+        return dt_utc.astimezone(WIB)
+    except ValueError:
+        return None
+
+
+def _select_historical_index_for_realtime(
+    origin_keys: List[str],
+    min_index: int,
+    now_wib: datetime,
+) -> int:
+    """Pick the historical index matching ``now_wib`` weekday/weekend & time-of-day."""
+    target_min = now_wib.hour * 60 + now_wib.minute
+    target_weekend = now_wib.weekday() >= 5
+
+    best_score: Optional[Tuple[int, int]] = None
+    best_indices: List[int] = []
+
+    for idx in range(min_index, len(origin_keys)):
+        dt_wib = _parse_origin_key_wib(origin_keys[idx])
+        if dt_wib is None:
+            continue
+        diff = abs((dt_wib.hour * 60 + dt_wib.minute) - target_min)
+        circ_diff = min(diff, 1440 - diff)
+        weekend_mismatch = 0 if (dt_wib.weekday() >= 5) == target_weekend else 1
+        score = (weekend_mismatch, circ_diff)
+        if best_score is None or score < best_score:
+            best_score = score
+            best_indices = [idx]
+        elif score == best_score:
+            best_indices.append(idx)
+
+    if not best_indices:
+        return len(origin_keys) - 1
+    return best_indices[now_wib.day % len(best_indices)]
+
+
+def _load_historical_archive() -> Optional[Dict[str, Any]]:
+    """Load and cache ``historical_bandung_tbb13.npz`` if available."""
+    global _ARCHIVE_CACHE
+    if _ARCHIVE_CACHE is not None:
+        return _ARCHIVE_CACHE
+    if not ARCHIVE_PATH.exists():
+        return None
+
+    with np.load(ARCHIVE_PATH, allow_pickle=False) as z:
+        tbb_13 = np.asarray(z["tbb_13"], dtype=np.float64)
+        origin_keys = [str(k) for k in z["origin_keys"].tolist()]
+        lats = np.asarray(z["lats"], dtype=np.float64)
+        lons = np.asarray(z["lons"], dtype=np.float64)
+
+    bbox = {
+        "south": float(np.min(lats)),
+        "north": float(np.max(lats)),
+        "west": float(np.min(lons)),
+        "east": float(np.max(lons)),
+    }
+    step_deg = float(abs(lats[1] - lats[0])) if len(lats) > 1 else 0.05
+    _ARCHIVE_CACHE = {
+        "tbb_13": tbb_13,
+        "origin_keys": origin_keys,
+        "rows": int(tbb_13.shape[1]),
+        "cols": int(tbb_13.shape[2]),
+        "bbox": bbox,
+        "step_deg": step_deg,
+    }
+    return _ARCHIVE_CACHE
+
+
+def _build_archive_origins(origin_keys: List[str], min_index: int, max_samples: int = 48) -> List[Dict[str, str]]:
+    """Sample hourly replay origins from archive keys, always including the latest."""
+    if len(origin_keys) <= min_index:
+        return []
+    eligible = origin_keys[min_index:]
+    hourly = [k for k in eligible if k.endswith("00")]
+    if not hourly:
+        hourly = eligible[::6]
+    sampled = hourly[-(max_samples - 1):] if len(hourly) >= max_samples else list(hourly)
+    if eligible[-1] not in sampled:
+        sampled.append(eligible[-1])
+
+    out: List[Dict[str, str]] = []
+    for key in sampled:
+        dt_wib = _parse_origin_key_wib(key)
+        label = dt_wib.strftime("%Y-%m-%d %H:%M WIB") if dt_wib else key
+        out.append({"key": key, "label": label})
+    return out
+
+
+def _load_archive_window(
+    window_size: int,
+    origin: Optional[str],
+    realtime: bool,
+) -> Optional[Tuple[np.ndarray, Dict[str, float], int, int, float, str, str, int, List[Dict[str, str]], str]]:
+    """Load a ``window_size`` window from ``historical_bandung_tbb13.npz``."""
+    arc = _load_historical_archive()
+    if arc is None or len(arc["origin_keys"]) < window_size:
+        return None
+
+    origin_keys = arc["origin_keys"]
+    available_origins = _build_archive_origins(origin_keys, min_index=window_size - 1)
+    available_origins = [{"key": "realtime", "label": "Real-Time (Dummy Historis)"}] + available_origins
+
+    if realtime:
+        now_wib = _current_10min_origin()
+        end_idx = _select_historical_index_for_realtime(origin_keys, window_size - 1, now_wib)
+        origin_iso = now_wib.isoformat(timespec="minutes")
+        src_dt = _parse_origin_key_wib(origin_keys[end_idx])
+        dummy_source_time = src_dt.strftime("%Y-%m-%d %H:%M WIB") if src_dt else origin_keys[end_idx]
+        token = f"rt:{origin_iso}:{origin_keys[end_idx]}"
+    else:
+        end_idx = len(origin_keys) - 1
+        if origin:
+            matched = [i for i, k in enumerate(origin_keys) if k == origin]
+            if matched:
+                end_idx = max(window_size - 1, matched[-1])
+        src_dt = _parse_origin_key_wib(origin_keys[end_idx])
+        origin_iso = src_dt.isoformat(timespec="minutes") if src_dt else _current_10min_origin().isoformat(timespec="minutes")
+        dummy_source_time = ""
+        token = f"{origin_keys[end_idx]}:{len(origin_keys)}"
+
+    frames_3d = arc["tbb_13"][end_idx - window_size + 1: end_idx + 1].copy()
+    return (
+        frames_3d,
+        dict(arc["bbox"]),
+        arc["rows"],
+        arc["cols"],
+        arc["step_deg"],
+        origin_iso,
+        token,
+        len(origin_keys),
+        available_origins,
+        dummy_source_time,
+    )
+
+
 def _generate_synthetic_window(
     window_size: int,
 ) -> Tuple[np.ndarray, Dict[str, float], int, int, float, str, str, int, List[Dict[str, str]]]:
@@ -501,33 +646,151 @@ def _summarize_frame(tbb_flat: np.ndarray, cloud_idx: np.ndarray, risk_idx: np.n
     }
 
 
+def _fetch_open_meteo_bandung_hourly() -> Optional[List[Dict[str, Any]]]:
+    """Fetch 4-day hourly Open-Meteo forecast for 5 Bandung points (4 corners + center)."""
+    now_ts = time.time()
+    if _OPEN_METEO_CACHE["data"] is not None and (now_ts - _OPEN_METEO_CACHE["ts"]) < _OPEN_METEO_TTL_SECONDS:
+        return _OPEN_METEO_CACHE["data"]
+
+    pts = [
+        (BANDUNG_BBOX["north"], BANDUNG_BBOX["west"]),
+        (BANDUNG_BBOX["north"], BANDUNG_BBOX["east"]),
+        (BANDUNG_BBOX["south"], BANDUNG_BBOX["west"]),
+        (BANDUNG_BBOX["south"], BANDUNG_BBOX["east"]),
+        (-6.90, 107.65),
+    ]
+    lats_q = ",".join(f"{p[0]:.2f}" for p in pts)
+    lons_q = ",".join(f"{p[1]:.2f}" for p in pts)
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={lats_q}&longitude={lons_q}"
+        "&hourly=precipitation,cloud_cover,temperature_2m,weather_code"
+        "&forecast_days=4&timezone=Asia%2FJakarta"
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Tenkou-TK/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        if isinstance(payload, dict):
+            payload = [payload]
+        if not isinstance(payload, list) or len(payload) < 4:
+            return None
+        _OPEN_METEO_CACHE["ts"] = now_ts
+        _OPEN_METEO_CACHE["data"] = payload
+        return payload
+    except Exception as exc:
+        logger.warning("Open-Meteo 72h fetch failed (%s); using offline fallback.", exc)
+        return None
+
+
+def _open_meteo_point_to_tbb_k(temp_c: float, cloud_pct: float, precip_mm: float, wmo_code: float) -> float:
+    """Convert surface temp, cloud cover, and precipitation to equivalent Band-13 TBB (K)."""
+    clear_tbb = (temp_c + 273.15) - 10.0
+    cloud_drop = (max(0.0, min(100.0, cloud_pct)) / 100.0) * 42.0
+    rain_drop = 0.0
+    if precip_mm > 0.05:
+        rain_drop = min(48.0, 22.0 + 10.0 * float(np.log1p(precip_mm * 3.0)))
+    elif wmo_code >= 51:
+        rain_drop = 20.0
+    return float(np.clip(clear_tbb - cloud_drop - rain_drop, 195.0, 305.0))
+
+
+def _open_meteo_hour_to_grid(
+    om_points: List[Dict[str, Any]],
+    target_dt: datetime,
+    rows: int,
+    cols: int,
+    bbox: Dict[str, float],
+) -> Optional[np.ndarray]:
+    """Interpolate Open-Meteo hourly forecast at ``target_dt`` onto ``(rows, cols)`` Kelvin grid."""
+    target_key = target_dt.strftime("%Y-%m-%dT%H:00")
+    corner_tbb: List[float] = []
+    for pt in om_points[:4]:
+        hourly = pt.get("hourly") or {}
+        times_list = hourly.get("time") or []
+        if target_key in times_list:
+            idx = times_list.index(target_key)
+        elif times_list:
+            # Nearest hour fallback
+            idx = min(len(times_list) - 1, max(0, len(times_list) // 2))
+        else:
+            return None
+        temp_c = float((hourly.get("temperature_2m") or [24.0])[idx] or 24.0)
+        cloud_pct = float((hourly.get("cloud_cover") or [50.0])[idx] or 50.0)
+        precip_mm = float((hourly.get("precipitation") or [0.0])[idx] or 0.0)
+        wmo = float((hourly.get("weather_code") or [0])[idx] or 0)
+        corner_tbb.append(_open_meteo_point_to_tbb_k(temp_c, cloud_pct, precip_mm, wmo))
+
+    nw, ne, sw, se = corner_tbb[0], corner_tbb[1], corner_tbb[2], corner_tbb[3]
+    fy = np.linspace(0.0, 1.0, rows)[:, None]
+    fx = np.linspace(0.0, 1.0, cols)[None, :]
+    grid = (nw * (1.0 - fx) + ne * fx) * (1.0 - fy) + (sw * (1.0 - fx) + se * fx) * fy
+    return np.clip(grid.ravel(), 180.0, 320.0)
+
+
 def run_forecast(
     model_name: str = DEFAULT_MODEL,
     origin: Optional[str] = None,
     steps: int = MAX_ROLLOUT_STEPS,
+    horizon_hours: Optional[int] = None,
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Run +10..+(steps*10) min Himawari-9 ``tbb_13`` forecast and classification.
-
-    Uses direct multi-horizon models when available (e.g. ``lightgbm`` at
-    +10/+30/+60 min) and iterative 10-min rollout for intermediate/extended steps.
-    """
-    steps = max(1, min(MAX_ALLOWED_STEPS, int(steps)))
+    """Run Himawari-9 ``tbb_13`` forecast (and optional 72h Open-Meteo hybrid extension)."""
+    if horizon_hours is not None:
+        horizon_hours = max(1, min(72, int(horizon_hours)))
+        steps = 36 if horizon_hours >= 6 else max(1, horizon_hours * 6)
+    else:
+        steps = max(1, min(MAX_ALLOWED_STEPS, int(steps)))
     horizon_models = _get_horizon_models(model_name)
     max_window = max(_get_window_size(m) for m in horizon_models.values())
     scaler = _load_scaler_params()
 
-    nc_result = _load_netcdf_window(max_window, origin=origin)
-    if nc_result is not None:
-        frames_3d, bbox, rows, cols, step_deg, origin_iso, token, file_count, available_origins = nc_result
-        data_mode = "netcdf"
-    else:
-        frames_3d, bbox, rows, cols, step_deg, origin_iso, token, file_count, available_origins = (
-            _generate_synthetic_window(max_window)
-        )
-        data_mode = "synthetic_sample"
+    is_realtime = origin is None or origin == "" or origin == "realtime"
+    dummy_source_time = ""
 
-    cache_key = (model_name, data_mode, f"{token}:{steps}:{scaler['mean']}:{scaler['std']}")
+    if not is_realtime:
+        nc_result = _load_netcdf_window(max_window, origin=origin)
+        if nc_result is not None:
+            frames_3d, bbox, rows, cols, step_deg, origin_iso, token, file_count, available_origins = nc_result
+            available_origins = [{"key": "realtime", "label": "Real-Time (Dummy Historis)"}] + available_origins
+            data_mode = "netcdf"
+        else:
+            arc_result = _load_archive_window(max_window, origin=origin, realtime=False)
+            if arc_result is not None:
+                (
+                    frames_3d, bbox, rows, cols, step_deg, origin_iso,
+                    token, file_count, available_origins, dummy_source_time,
+                ) = arc_result
+                data_mode = "historical_archive"
+            else:
+                frames_3d, bbox, rows, cols, step_deg, origin_iso, token, file_count, available_origins = (
+                    _generate_synthetic_window(max_window)
+                )
+                data_mode = "synthetic_sample"
+    else:
+        arc_result = _load_archive_window(max_window, origin=None, realtime=True)
+        if arc_result is not None:
+            (
+                frames_3d, bbox, rows, cols, step_deg, origin_iso,
+                token, file_count, available_origins, dummy_source_time,
+            ) = arc_result
+            data_mode = "realtime_dummy"
+        else:
+            nc_result = _load_netcdf_window(max_window, origin=None)
+            if nc_result is not None:
+                frames_3d, bbox, rows, cols, step_deg, _, _, file_count, available_origins = nc_result
+                now_wib = _current_10min_origin()
+                origin_iso = now_wib.isoformat(timespec="minutes")
+                dummy_source_time = _parse_origin_from_filename(_discover_netcdf_files()[1][-1])
+                token = f"rt:{origin_iso}"
+                available_origins = [{"key": "realtime", "label": "Real-Time (Dummy Historis)"}] + available_origins
+                data_mode = "realtime_dummy"
+            else:
+                frames_3d, bbox, rows, cols, step_deg, origin_iso, token, file_count, available_origins = (
+                    _generate_synthetic_window(max_window)
+                )
+                data_mode = "synthetic_sample"
+
+    cache_key = (model_name, data_mode, f"{token}:{steps}:{horizon_hours}:{scaler['mean']}:{scaler['std']}")
     if not force_refresh:
         with _CACHE_LOCK:
             cached = _FORECAST_CACHE.get(cache_key)
@@ -541,6 +804,7 @@ def run_forecast(
     origin_dt = datetime.fromisoformat(origin_iso)
     horizons_min: List[int] = [0]
     times: List[str] = [origin_dt.isoformat(timespec="minutes")]
+    frame_sources: List[str] = ["observed"]
     tbb_frames: List[List[float]] = []
     cloud_frames: List[List[int]] = []
     risk_frames: List[List[int]] = []
@@ -590,13 +854,45 @@ def run_forecast(
 
         horizons_min.append(lead_min)
         times.append((origin_dt + timedelta(minutes=lead_min)).isoformat(timespec="minutes"))
+        frame_sources.append("himawari_ai")
         tbb_frames.append([round(float(v), 2) for v in pred_k])
         cloud_frames.append(c_idx.tolist())
         risk_frames.append(r_idx.tolist())
         summaries.append(_summarize_frame(pred_k, c_idx, r_idx))
 
+    # Optional 6..72h hourly extension via Open-Meteo (with offline diurnal fallback)
+    if horizon_hours is not None and horizon_hours > 6:
+        om_points = _fetch_open_meteo_bandung_hourly()
+        last_himawari_flat = np.asarray(tbb_frames[-1], dtype=np.float64)
+        for hr in range(7, horizon_hours + 1):
+            lead_min = hr * 60
+            target_dt = origin_dt + timedelta(minutes=lead_min)
+            om_grid = _open_meteo_hour_to_grid(om_points, target_dt, rows, cols, bbox) if om_points else None
+            if om_grid is not None:
+                ext_flat = om_grid
+                src_tag = "open_meteo"
+            else:
+                # Offline diurnal cycle fallback anchored to Bandung mean
+                diurnal = 12.0 * np.cos((target_dt.hour - 14) * np.pi / 12.0)
+                ext_flat = np.clip(scaler["mean"] + diurnal + (last_himawari_flat - np.mean(last_himawari_flat)) * 0.35, 195.0, 300.0)
+                src_tag = "open_meteo_fallback"
+            c_idx = _classify_grid(ext_flat, CLOUD_BINS)
+            r_idx = _classify_grid(ext_flat, RISK_BINS)
+            horizons_min.append(lead_min)
+            times.append(target_dt.isoformat(timespec="minutes"))
+            frame_sources.append(src_tag)
+            tbb_frames.append([round(float(v), 2) for v in ext_flat])
+            cloud_frames.append(c_idx.tolist())
+            risk_frames.append(r_idx.tolist())
+            summaries.append(_summarize_frame(ext_flat, c_idx, r_idx))
+
     all_vals = np.asarray(tbb_frames, dtype=np.float64)
-    selected_origin_key = token.split(":")[0] if data_mode == "netcdf" else ""
+    if data_mode == "realtime_dummy":
+        selected_origin_key = "realtime"
+    elif data_mode in ("netcdf", "historical_archive"):
+        selected_origin_key = token.split(":")[0]
+    else:
+        selected_origin_key = ""
     payload: Dict[str, Any] = {
         "status": "success",
         "model": model_name,
@@ -604,6 +900,7 @@ def run_forecast(
         "direct_horizons": direct_horizons,
         "eval_summary": EVAL_SUMMARIES.get(model_name),
         "data_mode": data_mode,
+        "dummy_source_time": dummy_source_time,
         "netcdf_files_found": file_count,
         "selected_origin": selected_origin_key,
         "available_origins": available_origins,
@@ -616,6 +913,8 @@ def run_forecast(
         "step_deg": round(step_deg, 5),
         "horizons_min": horizons_min,
         "times": times,
+        "frame_sources": frame_sources,
+        "horizon_hours": horizon_hours,
         "min_tbb_k": round(float(np.min(all_vals)), 2),
         "max_tbb_k": round(float(np.max(all_vals)), 2),
         "tbb_frames": tbb_frames,
@@ -658,12 +957,15 @@ def get_meta() -> Dict[str, Any]:
                 info["error"] = str(exc)
         models_info[name] = info
 
+    arc = _load_historical_archive()
     return {
         "status": "success",
         "default_model": DEFAULT_MODEL,
         "models": models_info,
         "netcdf_dir": str(nc_dir) if nc_dir else str(DATA_DIR),
         "netcdf_files_found": len(nc_files),
+        "archive_available": arc is not None,
+        "archive_frames": len(arc["origin_keys"]) if arc is not None else 0,
         "scaler": scaler,
         "bbox": BANDUNG_BBOX,
         "horizons_min": [0, 10, 20, 30, 40, 50, 60],

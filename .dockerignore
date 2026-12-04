@@ -42,3 +42,6 @@ weather/himawari/*
 !weather/himawari/models/
 weather/himawari/models/*
 !weather/himawari/models/*.joblib
+!weather/himawari/data/
+weather/himawari/data/*
+!weather/himawari/data/historical_bandung_tbb13.npz
